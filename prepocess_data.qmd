@@ -1,0 +1,411 @@
+## Preparación y exploración de los datos
+
+Se utilizarán dos conjuntos de datos: información de las personas solicitantes y registros mensuales de su historial de crédito. Ambos se relacionan mediante la columna `ID`.
+
+```{python}
+import polars as pl
+import numpy as np
+from plotnine import * 
+import polars.selectors as cs
+import pyarrow
+import seaborn as sns
+import matplotlib.pyplot as plt
+
+```
+
+```{python}
+person_info = pl.read_csv('data/bronce/application_record.csv')
+credit_record = pl.read_csv('data/bronce/credit_record.csv')
+
+
+```
+
+```{python}
+person_info.head()
+```
+
+```{python}
+person_info.shape
+```
+
+```{python}
+person_info.null_count()
+```
+
+En la información de las personas solicitantes, `OCCUPATION_TYPE` es la única columna con valores nulos.
+
+```{python}
+(
+    person_info
+    .select(
+        duplicados=pl.struct(pl.all()).is_duplicated().sum()
+    )
+)
+```
+
+```{python}
+(
+    person_info
+    .select(
+        duplicados=pl.struct(pl.col('ID')).is_duplicated().sum()
+    )
+)
+```
+
+No hay filas completamente duplicadas. Sin embargo, hay 94 filas con un `ID` repetido, correspondientes a 47 identificadores distintos.
+
+```{python}
+(
+    person_info
+    .filter(
+        pl.col('ID').is_duplicated()
+    )
+    .sort(pl.col('ID'))
+)
+```
+
+Como `ID` se utiliza para relacionar cada solicitante con su historial de crédito, se conserva el primer registro de cada identificador. Los demás se descartan; esta decisión no determina cuál de los registros repetidos es el más preciso.
+
+```{python}
+person_info = person_info.unique(subset=['ID'],keep='first',maintain_order=True)
+```
+
+```{python}
+person_info.schema
+```
+
+Se convierte `CNT_FAM_MEMBERS` a entero, ya que representa una cantidad de personas.
+
+```{python}
+person_info = (person_info
+.with_columns(pl.col('CNT_FAM_MEMBERS').cast(int)))
+```
+
+```{python}
+credit_record.head()
+```
+
+```{python}
+credit_record.shape
+```
+
+```{python}
+credit_record.null_count()
+```
+
+```{python}
+(
+    credit_record
+    .select(
+        duplicados=pl.struct(pl.all()).is_duplicated().sum()
+    )
+)
+```
+
+```{python}
+(
+    credit_record
+    .select(
+        duplicados=pl.struct(pl.col('ID')).is_duplicated().sum()
+    )
+)
+```
+
+### Resumen del historial de crédito
+
+En el historial, un mismo `ID` puede aparecer en varios meses; por tanto, su repetición no implica necesariamente un duplicado. Se agrupan los registros por persona para crear indicadores de antigüedad, cantidad de meses observados, mora y estado más reciente. Posteriormente se podrá definir una variable objetivo y relacionarla con la información de cada solicitante mediante `ID`.
+
+```{python}
+resumen_history = (
+    credit_record
+    .group_by('ID')
+    .agg([
+        pl.col('MONTHS_BALANCE').min().alias('meses_antiguedad'),
+        pl.len().alias('total_meses'),
+        pl.col('STATUS').filter(pl.col('STATUS').is_in(['1','2','3','4','5'])).max().alias('peor_mora'),
+        pl.col('STATUS').is_in(['1','2','3','4','5']).sum().alias('meses_con_retraso'),
+        pl.col('STATUS').sort_by('MONTHS_BALANCE').last().alias('ultimo_estado')
+        
+    ])
+
+)
+```
+
+### Variables numéricas
+
+#### Información de las personas solicitantes (`person_info`)
+
+- **`ID`**: identificador de la persona solicitante. Aunque es numérico, se utiliza como clave de unión, no como una cantidad.
+- **`CNT_CHILDREN`**: número de hijos.
+- **`AMT_INCOME_TOTAL`**: ingreso total declarado.
+- **`DAYS_BIRTH`**: días transcurridos respecto de la fecha de solicitud; normalmente es negativo y su magnitud representa la edad en días.
+- **`DAYS_EMPLOYED`**: días transcurridos respecto del inicio del empleo, normalmente negativos. El valor especial `365243` aparece en el conjunto de datos y no debe interpretarse directamente como antigüedad laboral.
+- **`CNT_FAM_MEMBERS`**: número de integrantes de la familia; se convierte a entero durante la preparación.
+
+#### Historial de crédito (`credit_record`) y resumen (`resumen_history`)
+
+- **`ID`**: identificador que relaciona cada registro mensual con la persona solicitante; es una clave, no una cantidad.
+- **`MONTHS_BALANCE`**: mes del registro respecto del mes de referencia; `0` representa el mes de referencia y los valores negativos corresponden a meses anteriores.
+- **`meses_antiguedad`**: menor valor de `MONTHS_BALANCE` por persona. Se conserva con su signo original, por lo que un valor más negativo indica un historial observado más antiguo.
+- **`total_meses`**: número de registros mensuales observados por persona.
+- **`meses_con_retraso`**: número de registros cuyo `STATUS` está entre `1` y `5`; no incluye el estado `0`.
+
+Las tres últimas variables se crean en `resumen_history` a partir del historial y no están presentes en el CSV original.
+
+### Variables categóricas
+
+#### Información de las personas solicitantes (`person_info`)
+
+- **`CODE_GENDER`**: género registrado de la persona solicitante.
+- **`FLAG_OWN_CAR`**: indica si posee automóvil (`Y` o `N`).
+- **`FLAG_OWN_REALTY`**: indica si posee una propiedad inmobiliaria (`Y` o `N`).
+- **`NAME_INCOME_TYPE`**: tipo o fuente de ingresos.
+- **`NAME_EDUCATION_TYPE`**: nivel educativo.
+- **`NAME_FAMILY_STATUS`**: estado familiar o civil.
+- **`NAME_HOUSING_TYPE`**: tipo de vivienda.
+- **`FLAG_MOBIL`**: indica si se registró un teléfono móvil (`1` o `0`).
+- **`FLAG_WORK_PHONE`**: indica si se registró un teléfono de trabajo (`1` o `0`).
+- **`FLAG_PHONE`**: indica si se registró un teléfono (`1` o `0`).
+- **`FLAG_EMAIL`**: indica si se registró un correo electrónico (`1` o `0`).
+- **`OCCUPATION_TYPE`**: ocupación de la persona solicitante; contiene valores nulos.
+
+Las variables `FLAG_*` codificadas como `0` y `1` se consideran categóricas binarias, aunque se almacenen como números.
+
+#### Historial de crédito (`credit_record`) y resumen (`resumen_history`)
+
+- **`STATUS`**: estado mensual del crédito. `X` indica ausencia de préstamo y `C`, crédito pagado; `0` representa un retraso de 1 a 29 días, y `1` a `5` representan tramos de mora crecientes, desde 30–59 días hasta 150 días o más.
+- **`peor_mora`**: mayor categoría de mora entre `1` y `5` observada para la persona. Es nula si no se observa ninguna de esas categorías, incluso cuando exista algún estado `0`.
+- **`ultimo_estado`**: `STATUS` del mes más reciente disponible, obtenido a partir del mayor valor de `MONTHS_BALANCE`.
+
+`peor_mora` y `ultimo_estado` se crean en `resumen_history`. A continuación se define la variable objetivo a partir de `peor_mora`.
+
+### Definición de la variable objetivo
+
+Primero se compara la distribución de la peor mora registrada según el último estado disponible. La gráfica incluye los valores nulos de `peor_mora`, que corresponden a historiales sin estados entre `1` y `5`.
+
+```{python}
+(
+    ggplot(resumen_history, aes(x="ultimo_estado", fill="peor_mora"))
+    + geom_bar(position="fill")
+    + scale_y_continuous(labels=lambda l: [f"{v:.0%}" for v in l]) # Muestra porcentajes (0% a 100%)
+    + labs(y="Porcentaje", x="Último Estado", fill="Peor Mora")
+    + theme_minimal()
+)
+
+```
+
+Entre las personas cuyo último estado es `C`, predominan los historiales sin mora entre `1` y `5`. También hay casos con mora previa, principalmente de nivel `1`, y una proporción menor con niveles superiores.
+
+Como criterio de trabajo, se define `target` en función de la peor mora observada en todo el historial:
+
+- **`1`**: se registró al menos un estado entre `2` y `5`, equivalente a una mora de 60 días o más.
+- **`0`**: no se registró ninguno de esos estados; esto incluye los historiales con peor mora `1` y aquellos con `peor_mora` nula.
+
+Esta clasificación es una regla elegida para el análisis, no una decisión automática de aprobación o rechazo de solicitudes.
+
+```{python}
+resumen_history = (resumen_history
+    .with_columns(
+        pl.when(pl.col('peor_mora').is_in(['2','3','4','5']))
+        .then(1)
+        .otherwise(0)
+        .alias('target')
+    )
+    .select('ID','target')
+    )
+```
+
+Se conserva únicamente `ID` y `target` del resumen, y se realiza una unión interna con la información de las personas solicitantes. Así, `df_credit` contiene solo los identificadores presentes en ambos conjuntos.
+
+```{python}
+df_credit = (person_info
+            .join(resumen_history,how='inner',on='ID'))
+```
+
+```{python}
+(
+    df_credit
+    .select(pl.col('target').value_counts())
+    .unnest('target')
+    
+)
+```
+
+La variable objetivo está desbalanceada: después de la unión hay 35.841 personas en la clase `0` y 616 en la clase `1`. Estas clases reflejan el criterio de mora definido anteriormente y no describen necesariamente el comportamiento futuro de pago.
+
+```{python}
+(
+    ggplot(train_transaction,aes(x = 'amt'))
+    + geom_histogram(bins=50)
+    + theme_minimal()
+
+)
+```
+
+```{python}
+(
+    train_transaction
+    .select(pl.col('amt'))
+    .describe()
+)
+```
+
+### El monto tiene una gran cantidad de outliers , como se ve el 75% de los datos son menor a 90, lo cual hace etendible que haya un 25 % muy alto, no parece ser un error en los datos
+
+### city_pop
+
+```{python}
+(
+    ggplot(train_transaction,aes(x = 'city_pop'))
+    + geom_histogram(bins=70)
+    + theme_minimal()
+
+)
+```
+
+### Hay algunos outliers altos, vot a comprobar
+
+```{python}
+(
+    train_transaction
+    .select(pl.col('city_pop'))
+    .describe()
+)
+```
+
+```{python}
+(
+    train_transaction
+    .filter(pl.col('city_pop') > 1e5)
+)
+```
+
+### No parece haber nada raro
+
+```{python}
+train_transaction = (
+    train_transaction
+    .with_columns(
+        pl.col('trans_date_trans_time')
+            .str.to_datetime(format= '%Y-%m-%d %H:%M:%S' )
+    )
+)
+```
+
+### Fecha
+
+```{python}
+(
+    train_transaction
+    .with_columns(
+        year=pl.col("trans_date_trans_time").dt.year(),
+        month=pl.col("trans_date_trans_time").dt.month(),
+        day=pl.col("trans_date_trans_time").dt.day(),
+        hour=pl.col("trans_date_trans_time").dt.hour(),
+        minute=pl.col("trans_date_trans_time").dt.minute(),
+        second=pl.col("trans_date_trans_time").dt.second()
+    )
+)
+```
+
+### Category
+
+```{python}
+(
+    ggplot(train_transaction,aes(x = 'category'))
+    + geom_bar()
+)
+```
+
+```{python}
+lat1 = pl.col("lat").radians()
+lon1 = pl.col("long").radians()
+
+lat2 = pl.col("merch_lat").radians()
+lon2 = pl.col("merch_long").radians()
+
+dlat = lat2 - lat1
+dlon = lon2 - lon1
+
+a = (
+    (dlat / 2).sin() ** 2
+    + lat1.cos() * lat2.cos()
+    * (dlon / 2).sin() ** 2
+)
+
+train_transaction = (
+    train_transaction
+    .with_columns(
+        distancia_km=6371 * 2 * a.clip(0, 1).sqrt().arcsin()
+    )
+)
+```
+
+### Las variables categoricas no muestran mucho en un grafico univariado a priori pero analizaremos el conjunto graficando con la clase objetivo
+
+```{python}
+(
+    train_transaction
+    .select(pl.col('is_fraud').value_counts())
+    .unnest('is_fraud')
+    
+)
+```
+
+### Las clases estan muy desbalanceads
+
+```{python}
+train_transaction = (
+    train_transaction
+    .sort(['cc_num', 'unix_time'])
+    .with_columns(
+        promedio_historico=(
+            pl.col('amt').cum_sum().shift(1)
+            / pl.col('amt').cum_count().shift(1)
+        ).over('cc_num')
+    )
+    .with_columns(
+        ratio_monto=pl.col('amt') / pl.col('promedio_historico')
+    )
+)
+```
+
+```{python}
+
+
+(
+    ggplot(
+        (train_transaction 
+        .select('ratio_monto','is_fraud')
+        ),aes(x='ratio_monto',fill='factor(is_fraud)',color='factor(is_fraud)')
+    )
+    + geom_histogram(aes(y=after_stat('density')),bins=30)
+)
+```
+
+### La distribucion es similar en ambas categorias, pero los casos fraude no tienen outliers
+
+```{python}
+
+
+
+(
+    ggplot(
+        (train_transaction .select('city_pop','is_fraud')),aes(y='city_pop',x='factor(is_fraud)',fill='is_fraud',color='is_fraud')
+    )
+    + geom_boxplot()
+)
+```
+
+### Ambas tienen una distribucion muy similar
+
+```{python}
+
+(
+    ggplot(
+        (train_transaction .select('distancia_km','is_fraud')
+        ),aes(x='distancia_km',fill='factor(is_fraud)',color='factor(is_fraud)')
+    )
+    + geom_histogram(aes(y=after_stat('density')))
+)
+```
