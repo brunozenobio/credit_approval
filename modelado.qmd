@@ -1,0 +1,350 @@
+# Modelado de aprobación de créditos
+
+## Objetivo
+
+Comparar modelos de clasificación para predecir la decisión de aprobación de un préstamo. Se reservará un conjunto de prueba para la evaluación final y se utilizará un conjunto de validación para comparar modelos y explorar umbrales de decisión.
+
+```{python}
+import numpy as np
+import polars as pl
+from  plotnine import  *
+import matplotlib.pyplot as plt
+import pandas as pd
+
+
+from sklearn.model_selection import train_test_split,GridSearchCV
+from sklearn.decomposition import PCA
+from sklearn.preprocessing import StandardScaler,OneHotEncoder
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import make_pipeline
+from sklearn.linear_model import LogisticRegression
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import make_scorer, roc_auc_score,ConfusionMatrixDisplay,classification_report,RocCurveDisplay,roc_curve
+
+
+
+```
+
+## Carga de datos
+
+```{python}
+df = pl.read_csv('data/bronce/loan_data_new.csv')
+```
+
+## División de los datos
+
+Se realiza una división estratificada en tres conjuntos: **64 % para entrenamiento**, **16 % para validación** y **20 % para la evaluación final**. La estratificación ayuda a mantener proporciones similares de las clases en cada conjunto.
+
+```{python}
+X_train,X_test,y_train,y_test = train_test_split((df . drop('Loan Status')),df['Loan Status'],test_size = 0.2,stratify=df['Loan Status'],random_state = 2)
+```
+
+```{python}
+X_train,X_val,y_train,y_val = train_test_split(X_train,y_train,test_size = 0.2,stratify=y_train,random_state = 2)
+```
+
+## Preprocesamiento
+
+Las variables numéricas se estandarizan y las categóricas se convierten mediante *one-hot encoding*. Estas transformaciones se incorporan después a los pipelines para ajustarlas dentro de cada partición de entrenamiento de la validación cruzada.
+
+```{python}
+## Tal vez education pueda ser one hot encoder
+dummy = ['Gender','Education','Home Onwership','Loan Intent','Previous Loan']
+scaler = ['Age','Person Income','Loan Amount','Loan interest Rate','Loan percentage','Credit Score','Employee Experience','Credit History']
+
+
+st = StandardScaler()
+
+prep = ColumnTransformer([
+    ('num',st,scaler),
+    ('cat',OneHotEncoder(),dummy)
+ 
+]
+                         
+)
+
+X_train_ = X_train.clone()
+X_train_ = prep.fit_transform(X_train)
+```
+
+## Exploración de componentes principales
+
+Se explora la varianza explicada por los componentes principales para evaluar la posibilidad de reducir la dimensionalidad. Este PCA es exploratorio y no forma parte de los modelos entrenados a continuación.
+
+```{python}
+pca = PCA()
+pca.fit(X_train_)
+```
+
+```{python}
+
+
+cum_sum = pca.explained_variance_ratio_.cumsum()
+
+(
+    ggplot(aes(x = range(len(pca.explained_variance_ratio_)),y =pca.explained_variance_ratio_ ))
+    + geom_col()
+    + geom_step(aes(y = cum_sum))
+)
+```
+
+## Modelo 1: regresión logística
+
+Se ajusta una regresión logística y se selecciona el parámetro de regularización `C` mediante validación cruzada, usando ROC AUC como criterio.
+
+```{python}
+pipeline  = make_pipeline(prep,LogisticRegression(max_iter = 1000)
+    
+)
+
+scoring = {
+    "roc_auc": "roc_auc",
+    "recall": "recall",
+    "precision": "precision",
+    "f1": "f1"
+}
+
+grid_param = [{'logisticregression__C':np.linspace(1e-4,1e1,100)}]
+
+gv = GridSearchCV(estimator = pipeline,param_grid = grid_param,scoring='roc_auc',cv=10,refit = True,n_jobs=4)
+
+gv.fit(X_train,y_train)
+```
+
+```{python}
+gv.best_score_
+```
+
+```{python}
+best_model = gv.best_estimator_
+```
+
+```{python}
+y_pred = best_model.predict(X_val) #umbral 0.5
+y_proba = best_model.predict_proba(X_val)[:, 1]
+ 
+```
+
+### Interpretación de las clases y los errores
+
+Según la interpretación utilizada en este análisis, la clase **0** representa una solicitud rechazada y la clase **1**, una aprobada.
+
+| Resultado | Interpretación |
+|------------------------------------|------------------------------------|
+| Verdadero positivo (TP) | Se predice una aprobación y el registro indica aprobación. |
+| Falso positivo (FP) | Se predice una aprobación y el registro indica rechazo. |
+| Verdadero negativo (TN) | Se predice un rechazo y el registro indica rechazo. |
+| Falso negativo (FN) | Se predice un rechazo y el registro indica aprobación. |
+
+El objetivo planteado es reducir los falsos positivos, medidos mediante la **especificidad**: la proporción de rechazos registrados que el modelo identifica correctamente. Como rechazar todas las solicitudes maximizaría esta métrica sin resultar útil, también se exige un mínimo de **recall** para la clase positiva.
+
+> **Limitación:** el objetivo observado es la decisión de aprobación, no el incumplimiento posterior. Por ello, un falso positivo no demuestra que el solicitante hubiera dejado de pagar. Conviene verificar además el significado de las etiquetas en la documentación del dataset.
+
+```{python}
+ConfusionMatrixDisplay.from_predictions(
+    y_val,
+    y_pred,
+    cmap="Blues"
+)
+
+plt.show()
+```
+
+```{python}
+
+RocCurveDisplay.from_predictions(
+    y_val,
+    y_proba,
+    name="Logistic Regression"
+)
+
+plt.plot([0, 1], [0, 1], linestyle="--", color="gray")
+plt.grid(alpha=0.3)
+plt.show()
+```
+
+### Evaluación y ajuste del umbral
+
+La curva ROC resume el comportamiento del modelo a distintos umbrales. Para elegir un punto de operación, se examinan conjuntamente el recall y la especificidad sobre el conjunto de validación.
+
+```{python}
+print(classification_report(y_val, y_pred))
+```
+
+```{python}
+fpr, tpr, thresholds = roc_curve(
+    y_val, y_proba, pos_label=1, drop_intermediate=False
+)
+
+results = pd.DataFrame({
+    "threshold": thresholds,
+    "recall": tpr,
+    "specificity": 1 - fpr,
+})
+```
+
+```{python}
+results[results['recall'] > 0.8].sort_values(by=['recall','specificity'],ascending=False)
+```
+
+### Conclusión del ajuste del umbral de clasificación
+
+Con el umbral de clasificación **0,408730**, se registraron los siguientes resultados en validación:
+
+- **Recall (81 %):** de cada 100 solicitudes registradas como aprobadas, el modelo predice correctamente la aprobación de aproximadamente 81.
+
+- **Especificidad (91 %):** de cada 100 solicitudes registradas como rechazadas, el modelo predice correctamente el rechazo de aproximadamente 91.
+
+Estos valores describen la reproducción de las decisiones observadas, no el riesgo real de impago. La selección del umbral debe revisarse: el código filtra por recall superior al 80 %, pero ordena primero por recall y no por especificidad.
+
+Estos resultados deberán contrastarse posteriormente sobre el conjunto de test independiente para evaluar la capacidad de generalización del modelo.
+
+### Matriz de confusión con el umbral seleccionado
+
+```{python}
+y_prob = best_model.predict_proba(X_val)[:,1]
+y_pred = (y_prob >= 0.408730).astype(int)
+ConfusionMatrixDisplay.from_predictions(
+    y_val,
+    y_pred,
+    cmap="Blues"
+)
+
+plt.show()
+```
+
+Según los resultados registrados en validación, el modelo predijo **1.282 aprobaciones correctamente** y **476 incorrectamente**; también predijo **5.124 rechazos correctamente** y **318 incorrectamente**.
+
+## Modelo 2: árbol de decisión
+
+Se explora un árbol de decisión y se comparan distintos valores de profundidad y criterios de partición.
+
+```{python}
+pipeline  = make_pipeline(prep,DecisionTreeClassifier(random_state = 2)
+
+)
+grid = [{
+    'decisiontreeclassifier__max_depth':[25,50,100,150,200,250],
+     'decisiontreeclassifier__criterion':['gini','entropy']
+
+}]
+
+gv_tree = GridSearchCV(estimator = pipeline,param_grid = grid,cv = 10,refit=True,n_jobs=4)
+gv_tree.fit(X_train,y_train)
+```
+
+```{python}
+best_model_tree = gv_tree.best_estimator_
+```
+
+```{python}
+y_pred = best_model_tree.predict(X_val) #umbral 0.5
+y_proba = best_model_tree.predict_proba(X_val)[:, 1]
+```
+
+```{python}
+RocCurveDisplay.from_predictions(
+    y_val,
+    y_proba,
+    name="Tree"
+)
+
+plt.plot([0, 1], [0, 1], linestyle="--", color="gray")
+plt.grid(alpha=0.3)
+plt.show()
+```
+
+En la curva observada, alcanzar un recall superior a 0,80 requiere aceptar una tasa elevada de falsos positivos. Por ello, se descarta este modelo en esta comparación preliminar.
+
+## Modelo 3: random forest
+
+Se evalúa un ensamble de árboles variando la profundidad, el criterio de partición y el número de estimadores. Esta búsqueda usa la puntuación predeterminada del clasificador (**accuracy**), a diferencia de la regresión logística, que se ajustó con ROC AUC; conviene unificar el criterio antes de una comparación definitiva.
+
+```{python}
+
+pipeline  = make_pipeline(prep,RandomForestClassifier(random_state = 2)
+
+)
+grid = [{
+    'randomforestclassifier__max_depth':[25,50,100,150,200,250],
+     'randomforestclassifier__criterion':['gini','entropy'],
+    'randomforestclassifier__n_estimators':[50,100,200,250,300]
+
+}]
+
+gv_tree = GridSearchCV(estimator = pipeline,param_grid = grid,cv = 10,refit=True,n_jobs=4)
+gv_tree.fit(X_train,y_train)
+```
+
+```{python}
+best_model_tree = gv_tree.best_estimator_
+y_pred = best_model_tree.predict(X_val) #umbral 0.5
+y_proba = best_model_tree.predict_proba(X_val)[:, 1]
+```
+
+```{python}
+RocCurveDisplay.from_predictions(
+    y_val,
+    y_proba,
+    name="Random Forest"
+)
+
+plt.plot([0, 1], [0, 1], linestyle="--", color="gray")
+plt.grid(alpha=0.3)
+plt.show()
+```
+
+```{python}
+fpr, tpr, thresholds = roc_curve(
+    y_val, y_proba, pos_label=1, drop_intermediate=False
+)
+
+results = pd.DataFrame({
+    "threshold": thresholds,
+    "recall": tpr,
+    "specificity": 1 - fpr,
+})
+results[results['recall'] > 0.8].sort_values(by=['specificity','recall'],ascending=False).head(15)
+```
+
+### Selección del umbral
+
+Según los resultados registrados en validación, el umbral **0,418937** alcanza un recall de **0,803** y una especificidad de **0,959**.
+
+```{python}
+y_prob = gv_tree.predict_proba(X_val)[:,1]
+y_pred = (y_prob >= 0.418937).astype(int)
+ConfusionMatrixDisplay.from_predictions(
+    y_val,
+    y_pred,
+    cmap="Blues"
+)
+
+plt.show()
+```
+
+```{python}
+print(classification_report(y_val, y_pred))
+```
+
+### Comparación preliminar
+
+En validación, el random forest registró **1.286 aprobaciones predichas correctamente** y **227 incorrectamente**, además de **5.373 rechazos predichos correctamente** y **314 incorrectamente**.
+
+Frente a los resultados anotados para la regresión logística, reduce los falsos positivos con un recall similar. Antes de concluir que es el mejor modelo, conviene unificar los criterios de búsqueda y selección del umbral. Una vez fijados el modelo y el umbral, quedará pendiente evaluarlos en el conjunto de prueba reservado.
+
+```{python}
+y_prob_test = gv_tree.predict_proba(X_test)[:, 1]
+y_pred_test = (y_prob_test >= .418937).astype(int)
+
+print("ROC AUC en test:", roc_auc_score(y_test, y_prob_test))
+print("\n", classification_report(y_test, y_pred_test))
+
+tn, fp, fn, tp = confusion_matrix(y_test, y_pred_test).ravel()
+
+print("Recall clase 1:", tp / (tp + fn))
+print("Especificidad:", tn / (tn + fp))
+```
+
+Como se esperaba las metricas en test dieron resultados optimos, en funcion de lo esperado, a continuacion se intentara encontrar la interpretabilidad de las variables.
