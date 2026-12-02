@@ -445,6 +445,27 @@ credit_record_temp = (
           )
 ```
 
+```{python}
+credit_numeric = credit_record.select(
+    cs.numeric()
+)
+
+corr = credit_numeric.to_pandas().corr()
+
+sns.heatmap(
+    corr,
+    annot=True,
+    cmap='coolwarm',
+    fmt='.2f',
+    linewidths=0.5,
+    vmin=-1,
+    vmax=1,
+    center=0
+)
+
+plt.title('Matriz de correlación')
+```
+
 ### Aproxidamente un 50% de los que no tuvieron inclumpimientos se les dio credito y el otro 50% no , y el 100% de los que no tuvieron si se le dio.
 
 ## En conclusion no hay variables particularmente predictoras, asique se hara modelado para ver si se encuentra alguna relacion que permita predecir el resultado, para la toma de decisiones. 
