@@ -199,7 +199,7 @@ credit_record = (
 )
 ```
 
-### La clase  0 esta ligeramente con valores mas altos que la 1 podria ser util
+### La clase 0 esta ligeramente con valores mas altos que la 1 podria ser util
 
 ```{python}
 (
@@ -249,16 +249,6 @@ credit_record = (
 ### No parece haber nada raro
 
 ```{python}
-train_transaction = (
-    train_transaction
-    .with_columns(
-        pl.col('trans_date_trans_time')
-            .str.to_datetime(format= '%Y-%m-%d %H:%M:%S' )
-    )
-)
-```
-
-```{python}
 (
     ggplot(credit_record,aes(x = 'Home Onwership',fill='Loan Status',color='Loan Status'))
     + geom_bar(position='fill')
@@ -283,7 +273,7 @@ train_transaction = (
 )
 ```
 
-### No parecen ser outliers graves, tambien vemos que para los creditos aprobados suele  haber un ligero aumento de monto de loan en la distribucion
+### No parecen ser outliers graves, tambien vemos que para los creditos aprobados suele haber un ligero aumento de monto de loan en la distribucion
 
 ```{python}
 (
@@ -466,8 +456,15 @@ sns.heatmap(
 plt.title('Matriz de correlación')
 ```
 
+### Guardamos el dataset filtrado final para usar
+
+```{python}
+credit_record.write_csv('data/silver/clean_loan.csv')
+
+```
+
 ### Aproxidamente un 50% de los que no tuvieron inclumpimientos se les dio credito y el otro 50% no , y el 100% de los que no tuvieron si se le dio.
 
-## En conclusion no hay variables particularmente predictoras, asique se hara modelado para ver si se encuentra alguna relacion que permita predecir el resultado, para la toma de decisiones. 
+## En conclusion no hay variables particularmente predictoras, asique se hara modelado para ver si se encuentra alguna relacion que permita predecir el resultado, para la toma de decisiones.
 
 ### El unico cambio del dataset original ademas de variables de ayuda es el casteo de la clase Loan Status a Categorical , pero eso se trabajara

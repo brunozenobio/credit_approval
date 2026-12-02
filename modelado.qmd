@@ -14,8 +14,9 @@ import pandas as pd
 
 from sklearn.model_selection import train_test_split,GridSearchCV
 from sklearn.decomposition import PCA
-from sklearn.preprocessing import StandardScaler,OneHotEncoder
+from sklearn.preprocessing import StandardScaler,OneHotEncoder,OrdinalEncoder
 from sklearn.preprocessing import FunctionTransformer
+from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import make_pipeline
 from sklearn.linear_model import LogisticRegression
@@ -31,7 +32,7 @@ from sklearn.inspection import permutation_importance
 ## Carga de datos
 
 ```{python}
-df = pl.read_csv('data/bronce/loan_data_new.csv')
+df = pl.read_csv('data/silver/clean_loan.csv')
 ```
 
 ## División de los datos
@@ -52,34 +53,46 @@ Las variables numéricas se estandarizan y las categóricas se convierten median
 
 ```{python}
 ## Tal vez education pueda ser one hot encoder
-dummy = ['Gender','Education','Home Onwership','Loan Intent','Previous Loan']
+dummy = ['Gender','Education','Home Onwership','Loan Intent']
 scaler = ['Age','Person Income','Loan Amount','Loan interest Rate','Loan percentage','Credit Score','Employee Experience','Credit History']
+# Ojo: "Interest Burden" se crea en create_features; si quieres usarla,
+# agrégala a `scaler` (es numérica).
+label = ['Previous Loan']
 
 def create_features(X):
-    X = X.with_columns(
-        (
-            pl.col("Loan Amount") *
-            pl.col("Loan interest Rate") /
-            pl.col("Person Income")
-        ).alias("Interest Burden")
-    )
+    if isinstance(X, pl.DataFrame):
+        return X.with_columns(
+            (
+                pl.col("Loan Amount") *
+                pl.col("Loan interest Rate") /
+                pl.col("Person Income")
+            ).alias("Interest Burden")
+        )
 
+    # permutation_importance entrega pandas; el pipeline debe aceptar ambos.
+    X = X.copy()
+    X["Interest Burden"] = (
+        X["Loan Amount"] * X["Loan interest Rate"] / X["Person Income"]
+    )
     return X
 
 feature_engineering = FunctionTransformer(create_features)
 
 st = StandardScaler()
-
+oe = OrdinalEncoder(categories=[["No", "Yes"]])
 prep = ColumnTransformer([
-    ('num',st,scaler),
-    ('cat',OneHotEncoder(),dummy)
+    ('num', st, scaler),
+    ('cat', OneHotEncoder(handle_unknown='ignore'), dummy),
+    ('label', oe, label)
  
 ]
                          
 )
 
-X_train_ = X_train.clone()
-X_train_ = prep.fit_transform(X_train)
+# `prep` queda sin ajustar: cada pipeline lo ajusta dentro de la validación cruzada.
+# Para el PCA exploratorio usamos una copia ajustada solo con train.
+prep_pca = clone(prep)
+X_train_pca = prep_pca.fit_transform(feature_engineering.transform(X_train))
 ```
 
 ## Exploración de componentes principales
@@ -88,7 +101,7 @@ Se explora la varianza explicada por los componentes principales para evaluar la
 
 ```{python}
 pca = PCA()
-pca.fit(X_train_)
+pca.fit(X_train_pca)
 ```
 
 ```{python}
@@ -112,36 +125,41 @@ model_result = pd.DataFrame()
 Se ajusta una regresión logística y se selecciona el parámetro de regularización `C` mediante validación cruzada, usando ROC AUC como criterio.
 
 ```{python}
-pipeline  = make_pipeline(feature_engineering,prep,LogisticRegression(max_iter = 1000)
-    
+pipeline_lr = make_pipeline(
+    feature_engineering,
+    prep,
+    LogisticRegression(max_iter=1000)
 )
 
-scoring = {
-    "roc_auc": "roc_auc",
-    "recall": "recall",
-    "precision": "precision",
-    "f1": "f1"
-}
+grid_param_lr = [{
+    'logisticregression__C': np.linspace(1e-3, 1e1, 10),
+    'logisticregression__solver': ['saga'],
+    'logisticregression__l1_ratio': np.linspace(1e-3, 1, 10)
+}]
 
-grid_param = [{'logisticregression__C':np.linspace(1e-3,1e1,10),'logisticregression__solver':['saga'],'logisticregression__l1_ratio':np.linspace(1e-3,1,10)}]
+gv_lr = GridSearchCV(
+    estimator=pipeline_lr,
+    param_grid=grid_param_lr,
+    scoring='roc_auc',
+    cv=10,
+    refit=True,
+    n_jobs=4
+)
 
-gv = GridSearchCV(estimator = pipeline,param_grid = grid_param,scoring='roc_auc',cv=10,refit = True,n_jobs=4)
-
-gv.fit(X_train,y_train)
+gv_lr.fit(X_train, y_train)
 ```
 
 ```{python}
-gv.best_score_
+gv_lr.best_score_
 ```
 
 ```{python}
-best_model = gv.best_estimator_
+best_model_lr = gv_lr.best_estimator_
 ```
 
 ```{python}
-y_pred = best_model.predict(X_val) #umbral 0.5
-y_proba = best_model.predict_proba(X_val)[:, 1]
- 
+y_pred_lr = best_model_lr.predict(X_val)  # umbral 0.5
+y_proba_lr = best_model_lr.predict_proba(X_val)[:, 1]
 ```
 
 ### Interpretación de las clases y los errores
@@ -159,21 +177,29 @@ El objetivo planteado es reducir los falsos positivos, medidos mediante la **esp
 
 > **Limitación:** el objetivo observado es la decisión de aprobación, no el incumplimiento posterior. Por ello, un falso positivo no demuestra que el solicitante hubiera dejado de pagar. Conviene verificar además el significado de las etiquetas en la documentación del dataset.
 
+> ### Vemos las metricas con el umbral por defecto
+>
+> ```{python}
+> print(classification_report(y_val, y_pred_lr))
+> ```
+
 ```{python}
 ConfusionMatrixDisplay.from_predictions(
     y_val,
-    y_pred,
+    y_pred_lr,
     cmap="Blues"
 )
 
 plt.show()
 ```
 
+### Graficamos ROC AUC , para ver si podemos mejorar el umbral
+
 ```{python}
 
 RocCurveDisplay.from_predictions(
     y_val,
-    y_proba,
+    y_proba_lr,
     name="Logistic Regression"
 )
 
@@ -187,16 +213,12 @@ plt.show()
 La curva ROC resume el comportamiento del modelo a distintos umbrales. Para elegir un punto de operación, se examinan conjuntamente el recall y la especificidad sobre el conjunto de validación.
 
 ```{python}
-print(classification_report(y_val, y_pred))
-```
-
-```{python}
 fpr, tpr, thresholds = roc_curve(
-    y_val, y_proba, pos_label=1, drop_intermediate=False
+    y_val, y_proba_lr, pos_label=1, drop_intermediate=False
 )
 
-results = pd.DataFrame({
-    "Model":'Regression Linear',
+results_lr = pd.DataFrame({
+    "Model": 'Regression Linear',
     "threshold": thresholds,
     "recall": tpr,
     "specificity": 1 - fpr,
@@ -205,7 +227,7 @@ results = pd.DataFrame({
 
 ```{python}
 best_tresh_score_linear = (
-    results[results['recall'] > 0.8]
+    results_lr[results_lr['recall'] > 0.8]
     .sort_values(
         by=['specificity', 'recall'],
         ascending=False
@@ -214,15 +236,15 @@ best_tresh_score_linear = (
 )
 
 # Extraer el umbral
-umbral = best_tresh_score_linear['threshold'].iloc[0]
+umbral_lr = best_tresh_score_linear['threshold'].iloc[0]
 
 # Predicciones sobre entrenamiento
-y_proba_train = best_model.predict_proba(X_train)[:, 1]
-y_pred_train = (y_proba_train >= umbral).astype(int)
+y_proba_train_lr = best_model_lr.predict_proba(X_train)[:, 1]
+y_pred_train_lr = (y_proba_train_lr >= umbral_lr).astype(int)
 
 # Matriz de confusión
 tn, fp, fn, tp = confusion_matrix(
-    y_train, y_pred_train
+    y_train, y_pred_train_lr
 ).ravel()
 
 # Guardar métricas
@@ -233,26 +255,44 @@ best_tresh_score_linear
 
 ```
 
+### Volvemos a calcular las metricas
+
+```{python}
+y_proba_lr = best_model_lr.predict_proba(X_val)[:, 1]
+y_pred_lr = (y_proba_lr >= umbral_lr).astype(int)
+
+print(classification_report(y_val, y_pred_lr))
+
+
+ConfusionMatrixDisplay.from_predictions(
+    y_val,
+    y_pred_lr,
+    cmap="Blues"
+)
+
+plt.show()
+```
+
 ### Conclusión del ajuste del umbral de clasificación
 
-Con el umbral de clasificación **0,408949**, se registraron los siguientes resultados en validación:
+Con el umbral de clasificación seleccionado (`umbral_lr`), se registraron los siguientes resultados en validación:
 
 - **Recall (81 %):** de cada 100 solicitudes registradas como aprobadas, el modelo predice correctamente la aprobación de aproximadamente 81.
 
 - **Especificidad (91 %):** de cada 100 solicitudes registradas como rechazadas, el modelo predice correctamente el rechazo de aproximadamente 91.
 
-Estos valores describen la reproducción de las decisiones observadas, no el riesgo real de impago. La selección del umbral debe revisarse: el código filtra por recall superior al 80 %, pero ordena primero por recall y no por especificidad.
+Estos valores describen la reproducción de las decisiones observadas, no el riesgo real de impago. El umbral se eligió maximizando la especificidad entre los puntos con recall superior al 80 %.
 
 Estos resultados deberán contrastarse posteriormente sobre el conjunto de test independiente para evaluar la capacidad de generalización del modelo.
 
 ### Matriz de confusión con el umbral seleccionado
 
 ```{python}
-y_prob = best_model.predict_proba(X_val)[:,1]
-y_pred = (y_prob >= 0.408730).astype(int)
+y_proba_lr = best_model_lr.predict_proba(X_val)[:, 1]
+y_pred_lr = (y_proba_lr >= umbral_lr).astype(int)
 ConfusionMatrixDisplay.from_predictions(
     y_val,
-    y_pred,
+    y_pred_lr,
     cmap="Blues"
 )
 
@@ -260,41 +300,69 @@ plt.show()
 ```
 
 ```{python}
-best_tresh_score
+best_tresh_score_linear
 ```
 
-Según los resultados registrados en validación, el modelo predijo **117=2 aprobaciones correctamente** y **340 incorrectamente**; también predijo **5260 rechazos correctamente** y **428 incorrectamente**.
+La matriz de confusión anterior y la tabla `best_tresh_score_linear` resumen los aciertos y errores en validación.
 
 ## Modelo 2: árbol de decisión
 
 Se explora un árbol de decisión y se comparan distintos valores de profundidad y criterios de partición.
 
 ```{python}
-pipeline  = make_pipeline(prep,DecisionTreeClassifier(random_state = 2)
-
+pipeline_dt = make_pipeline(
+    feature_engineering,
+    prep,
+    DecisionTreeClassifier(random_state=2)
 )
-grid = [{
-    'decisiontreeclassifier__max_depth':[25,50,100,150,200,250,500],
-     'decisiontreeclassifier__criterion':['gini','entropy']
+
+grid_dt = [{
+    'decisiontreeclassifier__max_depth': [25, 50, 100, 150, 200, 250, 500],
+    'decisiontreeclassifier__criterion': ['gini', 'entropy']
 }]
 
-gv_tree = GridSearchCV(estimator = pipeline,param_grid = grid,cv = 10,refit=True,n_jobs=4,scoring='roc_auc')
-gv_tree.fit(X_train,y_train)
+gv_dt = GridSearchCV(
+    estimator=pipeline_dt,
+    param_grid=grid_dt,
+    cv=10,
+    refit=True,
+    n_jobs=4,
+    scoring='roc_auc'
+)
+gv_dt.fit(X_train, y_train)
 ```
 
 ```{python}
-best_model_tree = gv_tree.best_estimator_
+best_model_dt = gv_dt.best_estimator_
 ```
 
 ```{python}
-y_pred = best_model_tree.predict(X_val) #umbral 0.5
-y_proba = best_model_tree.predict_proba(X_val)[:, 1]
+y_pred_dt = best_model_dt.predict(X_val)  # umbral 0.5
+y_proba_dt = best_model_dt.predict_proba(X_val)[:, 1]
 ```
+
+> ### Vemos las metricas con el umbral por defecto
+>
+> ```{python}
+> print(classification_report(y_val, y_pred_dt))
+> ```
+
+```{python}
+ConfusionMatrixDisplay.from_predictions(
+    y_val,
+    y_pred_dt,
+    cmap="Blues"
+)
+
+plt.show()
+```
+
+### Graficamos ROC AUC , para ver si podemos mejorar el umbral
 
 ```{python}
 RocCurveDisplay.from_predictions(
     y_val,
-    y_proba,
+    y_proba_dt,
     name="Tree"
 )
 
@@ -305,21 +373,21 @@ plt.show()
 
 ```{python}
 fpr, tpr, thresholds = roc_curve(
-    y_val, y_proba, pos_label=1, drop_intermediate=False
+    y_val, y_proba_dt, pos_label=1, drop_intermediate=False
 )
 
-results = pd.DataFrame({
-    "Model": "Descission Tree",
+results_dt = pd.DataFrame({
+    "Model": "Decision Tree",
     "threshold": thresholds,
     "recall": tpr,
     "specificity": 1 - fpr,
 })
-results[results['recall'] > 0.8].sort_values(by=['specificity','recall'],ascending=False).head(15)
+results_dt[results_dt['recall'] > 0.8].sort_values(by=['specificity','recall'],ascending=False).head(15)
 ```
 
 ```{python}
 best_tresh_score_tree = (
-    results[results['recall'] > 0.8]
+    results_dt[results_dt['recall'] > 0.8]
     .sort_values(
         by=['specificity', 'recall'],
         ascending=False
@@ -328,15 +396,15 @@ best_tresh_score_tree = (
 )
 
 # Extraer el umbral
-umbral = best_tresh_score_tree['threshold'].iloc[0]
+umbral_dt = best_tresh_score_tree['threshold'].iloc[0]
 
 # Predicciones sobre entrenamiento
-y_proba_train = best_model.predict_proba(X_train)[:, 1]
-y_pred_train = (y_proba_train >= umbral).astype(int)
+y_proba_train_dt = best_model_dt.predict_proba(X_train)[:, 1]
+y_pred_train_dt = (y_proba_train_dt >= umbral_dt).astype(int)
 
 # Matriz de confusión
 tn, fp, fn, tp = confusion_matrix(
-    y_train, y_pred_train
+    y_train, y_pred_train_dt
 ).ravel()
 
 # Guardar métricas
@@ -346,38 +414,80 @@ best_tresh_score_tree['specificity_train'] = tn / (tn + fp)
 best_tresh_score_tree
 ```
 
-En la curva observada, alcanzar un recall superior a 0,80 requiere aceptar una tasa elevada de falsos positivos. Por ello, se descarta este modelo en esta comparación preliminar.
+En la curva observada, alcanzar un recall superior a 0,80 requiere aceptar una tasa elevada de falsos positivos. Por ello, se mantiene solo como referencia en esta comparación preliminar.
+
+### Volvemos a calcular las metricas
+
+```{python}
+y_proba_dt = best_model_dt.predict_proba(X_val)[:, 1]
+y_pred_dt = (y_proba_dt >= umbral_dt).astype(int)
+
+print(classification_report(y_val, y_pred_dt))
+
+
+ConfusionMatrixDisplay.from_predictions(
+    y_val,
+    y_pred_dt,
+    cmap="Blues"
+)
+
+plt.show()
+```
 
 ## Modelo 3: random forest
 
-Se evalúa un ensamble de árboles variando la profundidad, el criterio de partición y el número de estimadores. Esta búsqueda usa la puntuación predeterminada del clasificador (**accuracy**), a diferencia de la regresión logística, que se ajustó con ROC AUC; conviene unificar el criterio antes de una comparación definitiva.
+Se evalúa un ensamble de árboles variando la profundidad, el criterio de partición y el número de estimadores. Esta búsqueda usa ROC AUC, igual que la regresión logística, para que los modelos sean comparables.
 
 ```{python}
-
-pipeline  = make_pipeline(prep,RandomForestClassifier(random_state = 2)
-
+pipeline_rf = make_pipeline(
+    feature_engineering,
+    prep,
+    RandomForestClassifier(random_state=2)
 )
-grid = [{
-    'randomforestclassifier__max_depth':[25,50,100,150,200,250],
-     'randomforestclassifier__criterion':['gini','entropy'],
-    'randomforestclassifier__n_estimators':[50,100,200,250,300]
 
+grid_rf = [{
+    'randomforestclassifier__max_depth': [25, 50, 100, 150, 200, 250],
+    'randomforestclassifier__criterion': ['gini', 'entropy'],
+    'randomforestclassifier__n_estimators': [50, 100, 200, 250, 300]
 }]
 
-gv_tree = GridSearchCV(estimator = pipeline,param_grid = grid,cv = 10,refit=True,n_jobs=4,scoring='roc_auc')
-gv_tree.fit(X_train,y_train)
+gv_rf = GridSearchCV(
+    estimator=pipeline_rf,
+    param_grid=grid_rf,
+    cv=10,
+    refit=True,
+    n_jobs=4,
+    scoring='roc_auc'
+)
+gv_rf.fit(X_train, y_train)
 ```
 
 ```{python}
-best_model_rtree = gv_tree.best_estimator_
-y_pred  = best_model_rtree.predict(X_val) #umbral 0.5
-y_proba = best_model_rtree.predict_proba(X_val)[:, 1]
+best_model_rf = gv_rf.best_estimator_
+y_pred_rf = best_model_rf.predict(X_val)  # umbral 0.5
+y_proba_rf = best_model_rf.predict_proba(X_val)[:, 1]
+```
+
+> ### Vemos las metricas con el umbral por defecto
+>
+> ```{python}
+> print(classification_report(y_val, y_pred_rf))
+> ```
+
+```{python}
+ConfusionMatrixDisplay.from_predictions(
+    y_val,
+    y_pred_rf,
+    cmap="Blues"
+)
+
+plt.show()
 ```
 
 ```{python}
 RocCurveDisplay.from_predictions(
     y_val,
-    y_proba,
+    y_proba_rf,
     name="Random Forest"
 )
 
@@ -388,26 +498,21 @@ plt.show()
 
 ```{python}
 fpr, tpr, thresholds = roc_curve(
-    y_val, y_proba, pos_label=1, drop_intermediate=False
+    y_val, y_proba_rf, pos_label=1, drop_intermediate=False
 )
 
-results = pd.DataFrame({
-    "Model" : 'Random Forest',
+results_rf = pd.DataFrame({
+    "Model": 'Random Forest',
     "threshold": thresholds,
     "recall": tpr,
     "specificity": 1 - fpr,
 })
-results[results['recall'] > 0.8].sort_values(by=['specificity','recall'],ascending=False).head(15)
-```
-
-```{python}
-umbral = results[results['recall'] > 0.8].sort_values(by=['specificity','recall'],ascending=False).iloc[0,0]
-umbral
+results_rf[results_rf['recall'] > 0.8].sort_values(by=['specificity','recall'],ascending=False).head(15)
 ```
 
 ```{python}
 best_tresh_score_forest = (
-    results[results['recall'] > 0.8]
+    results_rf[results_rf['recall'] > 0.8]
     .sort_values(
         by=['specificity', 'recall'],
         ascending=False
@@ -416,64 +521,70 @@ best_tresh_score_forest = (
 )
 
 # Extraer el umbral
-umbral = best_tresh_score_forest['threshold'].iloc[0]
+umbral_rf = best_tresh_score_forest['threshold'].iloc[0]
 
 # Predicciones sobre entrenamiento
-y_proba_train = best_model.predict_proba(X_train)[:, 1]
-y_pred_train = (y_proba_train >= umbral).astype(int)
+y_proba_train_rf = best_model_rf.predict_proba(X_train)[:, 1]
+y_pred_train_rf = (y_proba_train_rf >= umbral_rf).astype(int)
 
 # Matriz de confusión
 tn, fp, fn, tp = confusion_matrix(
-    y_train, y_pred_train
+    y_train, y_pred_train_rf
 ).ravel()
 
 # Guardar métricas
 best_tresh_score_forest['recall_train'] = tp / (tp + fn)
 best_tresh_score_forest['specificity_train'] = tn / (tn + fp)
 
+umbral_rf
+```
+
+```{python}
 best_tresh_score_forest
 ```
 
 ### Selección del umbral
 
-Según los resultados registrados en validación, el umbral **0,418937** alcanza un recall de **0,803** y una especificidad de **0,959**.
+El umbral seleccionado (`umbral_rf`) es el que maximiza la especificidad entre los puntos con recall superior al 80 % en validación.
+
+### Volvemos a calcular las metricas
 
 ```{python}
-y_prob = best_model_rtree.predict_proba(X_val)[:,1]
-y_pred = (y_prob >= umbral).astype(int)
+y_proba_rf = best_model_rf.predict_proba(X_val)[:, 1]
+y_pred_rf = (y_proba_rf >= umbral_rf).astype(int)
+
+print(classification_report(y_val, y_pred_rf))
+
+
 ConfusionMatrixDisplay.from_predictions(
     y_val,
-    y_pred,
+    y_pred_rf,
     cmap="Blues"
 )
 
 plt.show()
 ```
 
-```{python}
-print(classification_report(y_val, y_pred))
-```
-
 ### Comparación preliminar
 
-En validación, el random forest registró **1.281 aprobaciones predichas correctamente** y **206 incorrectamente**, además de **5.394 rechazos predichos correctamente** y **319 incorrectamente**.
+En validación, el random forest reduce los falsos positivos frente a la regresión logística con un recall similar. Las métricas exactas de ambos modelos están en `best_tresh_score_final`.
 
-Frente a los resultados anotados para la regresión logística, reduce los falsos positivos con un recall similar. Antes de concluir que es el mejor modelo, conviene unificar los criterios de búsqueda y selección del umbral. Una vez fijados el modelo y el umbral, quedará pendiente evaluarlos en el conjunto de prueba reservado.
+Una vez fijados el modelo y el umbral, se evalúan en el conjunto de prueba reservado.
 
 ```{python}
-y_prob_test = best_model_rtree.predict_proba(X_test)[:, 1]
-y_pred_test = (y_prob_test >= umbral).astype(int)
+y_proba_test_rf = best_model_rf.predict_proba(X_test)[:, 1]
+y_pred_test_rf = (y_proba_test_rf >= umbral_rf).astype(int)
 
-print("ROC AUC en test:", roc_auc_score(y_test, y_prob_test))
-print("\n", classification_report(y_test, y_pred_test))
+print("ROC AUC en test:", roc_auc_score(y_test, y_proba_test_rf))
+print("\n", classification_report(y_test, y_pred_test_rf))
 
-tn, fp, fn, tp = confusion_matrix(y_test, y_pred_test).ravel()
+tn, fp, fn, tp = confusion_matrix(y_test, y_pred_test_rf).ravel()
 
 print("Recall clase 1:", tp / (tp + fn))
 print("Especificidad:", tn / (tn + fp))
 ```
 
-Como se esperaba las metricas en test dieron resultados optimos, en funcion de lo esperado.
+Las métricas en test se muestran arriba; conviene compararlas con las de validación para evaluar la generalización.
 
 Segun la informacion del dataset los significados de las variables son los usados aca <https://github.com/Muhammad-Musharraf/Loan-Approved-Prediction-ML-Project>, sin embargo debido algunos detalles vistos en el analisis es buena practica mencionar la decision, ademas no se tiene muy en claro el origin de Loan Interest Rate, como para saber si podria ser una variable conocida luego de saber el dato de Loan Status.
 
@@ -495,7 +606,7 @@ best_tresh_score_final
 
 ```{python}
 res = permutation_importance(
-    estimator = best_model_rtree,
+    estimator = best_model_rf,
     X= X_val.to_pandas(),
     y = y_val.to_numpy(),
     scoring = 'roc_auc',
