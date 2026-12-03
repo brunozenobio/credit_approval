@@ -285,20 +285,6 @@ Estos valores describen la reproducción de las decisiones observadas, no el rie
 
 Estos resultados deberán contrastarse posteriormente sobre el conjunto de test independiente para evaluar la capacidad de generalización del modelo.
 
-### Matriz de confusión con el umbral seleccionado
-
-```{python}
-y_proba_lr = best_model_lr.predict_proba(X_val)[:, 1]
-y_pred_lr = (y_proba_lr >= umbral_lr).astype(int)
-ConfusionMatrixDisplay.from_predictions(
-    y_val,
-    y_pred_lr,
-    cmap="Blues"
-)
-
-plt.show()
-```
-
 ```{python}
 best_tresh_score_linear
 ```
@@ -567,7 +553,21 @@ plt.show()
 
 ### Comparación preliminar
 
+```{python}
+best_tresh_score_final = pd.concat(
+    [
+        best_tresh_score_linear,
+        best_tresh_score_tree,
+        best_tresh_score_forest
+    ],
+    ignore_index=True
+)
+best_tresh_score_final
+```
+
 En validación, el random forest reduce los falsos positivos frente a la regresión logística con un recall similar. Las métricas exactas de ambos modelos están en `best_tresh_score_final`.
+
+### Eleccion de modelo
 
 Una vez fijados el modelo y el umbral, se evalúan en el conjunto de prueba reservado.
 
@@ -591,18 +591,6 @@ Segun la informacion del dataset los significados de las variables son los usado
 A continuacion se intentara continuara la interpretabilidad de las variables
 
 Tecnica de permutacion, permutaremos los valores de distintas columnas, y asi vemos cuanto empeora o no el modelo en funcion de que variable se permute
-
-```{python}
-best_tresh_score_final = pd.concat(
-    [
-        best_tresh_score_linear,
-        best_tresh_score_tree,
-        best_tresh_score_forest
-    ],
-    ignore_index=True
-)
-best_tresh_score_final
-```
 
 ```{python}
 res = permutation_importance(
@@ -647,8 +635,10 @@ plt.show()
 
 En validación, Previous Loan fue la variable con mayor importancia por permutación: al mezclar sus valores, el ROC AUC disminuyó aproximadamente 0,27 puntos en promedio. Le siguieron Loan interest Rate y Loan percentage, con disminuciones cercanas a 0,03 puntos. Esto indica que el modelo depende especialmente de Previous Loan para distinguir las clases, aunque no demuestra una relación causal ni indica por sí solo la dirección del efecto.
 
+### Se hara un analisis de sensibilidad elimando la columna previious loan debido a sospechas de fuga de datos, por el desconocimiento del originen de la variable.
+
 ```{python}
-best_tresh_score_final
+
 ```
 
 ### Despliegue del modelo:
