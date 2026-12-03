@@ -92,28 +92,7 @@ prep = ColumnTransformer([
 # `prep` queda sin ajustar: cada pipeline lo ajusta dentro de la validación cruzada.
 # Para el PCA exploratorio usamos una copia ajustada solo con train.
 prep_pca = clone(prep)
-X_train_pca = prep_pca.fit_transform(feature_engineering.transform(X_train))
-```
-
-## Exploración de componentes principales
-
-Se explora la varianza explicada por los componentes principales para evaluar la posibilidad de reducir la dimensionalidad. Este PCA es exploratorio y no forma parte de los modelos entrenados a continuación.
-
-```{python}
-pca = PCA()
-pca.fit(X_train_pca)
-```
-
-```{python}
-
-
-cum_sum = pca.explained_variance_ratio_.cumsum()
-
-(
-    ggplot(aes(x = range(len(pca.explained_variance_ratio_)),y =pca.explained_variance_ratio_ ))
-    + geom_col()
-    + geom_step(aes(y = cum_sum))
-)
+X_train_pca = prep_pca.fit_transform(feature_engineering.transform(X_train)) 
 ```
 
 ```{python}
@@ -132,7 +111,7 @@ pipeline_lr = make_pipeline(
 )
 
 grid_param_lr = [{
-    'logisticregression__C': np.linspace(1e-3, 1e1, 10),
+    'logisticregression__C': np.linspace(-3, 2, 10),
     'logisticregression__solver': ['saga'],
     'logisticregression__l1_ratio': np.linspace(1e-3, 1, 10)
 }]
@@ -189,6 +168,8 @@ ConfusionMatrixDisplay.from_predictions(
     y_pred_lr,
     cmap="Blues"
 )
+
+plt.title('Regression Lineal Umbral 0,5')
 
 plt.show()
 ```
@@ -269,6 +250,8 @@ ConfusionMatrixDisplay.from_predictions(
     y_pred_lr,
     cmap="Blues"
 )
+plt.title(f'Regression Lineal Umbral {umbral_lr}')
+
 
 plt.show()
 ```
@@ -277,7 +260,7 @@ plt.show()
 
 Con el umbral de clasificación seleccionado (`umbral_lr`), se registraron los siguientes resultados en validación:
 
-- **Recall (81 %):** de cada 100 solicitudes registradas como aprobadas, el modelo predice correctamente la aprobación de aproximadamente 81.
+- **Recall (80 %):** de cada 100 solicitudes registradas como aprobadas, el modelo predice correctamente la aprobación de aproximadamente 81.
 
 - **Especificidad (91 %):** de cada 100 solicitudes registradas como rechazadas, el modelo predice correctamente el rechazo de aproximadamente 91.
 
@@ -303,7 +286,8 @@ pipeline_dt = make_pipeline(
 )
 
 grid_dt = [{
-    'decisiontreeclassifier__max_depth': [25, 50, 100, 150, 200, 250, 500],
+    'decisiontreeclassifier__max_depth': [3,5,12,16,20],
+    'decisiontreeclassifier__min_samples_leaf': [1,10,50,100],
     'decisiontreeclassifier__criterion': ['gini', 'entropy']
 }]
 
@@ -339,6 +323,7 @@ ConfusionMatrixDisplay.from_predictions(
     y_pred_dt,
     cmap="Blues"
 )
+plt.title('Arbol de Descision Umbral 0,5')
 
 plt.show()
 ```
@@ -416,6 +401,8 @@ ConfusionMatrixDisplay.from_predictions(
     y_pred_dt,
     cmap="Blues"
 )
+plt.title(f'Regression Lineal Umbral {umbral_dt}')
+
 
 plt.show()
 ```
@@ -466,6 +453,8 @@ ConfusionMatrixDisplay.from_predictions(
     y_pred_rf,
     cmap="Blues"
 )
+plt.title('Ra dom Forest Umbral 0,5')
+
 
 plt.show()
 ```
@@ -547,6 +536,7 @@ ConfusionMatrixDisplay.from_predictions(
     y_pred_rf,
     cmap="Blues"
 )
+plt.title(f'Random FOrest Umbral {umbral_rf}')
 
 plt.show()
 ```
@@ -566,6 +556,12 @@ best_tresh_score_final
 ```
 
 En validación, el random forest reduce los falsos positivos frente a la regresión logística con un recall similar. Las métricas exactas de ambos modelos están en `best_tresh_score_final`.
+
+### Se hara un analisis de sensibilidad elimando la columna previious loan debido a sospechas de fuga de datos, por el desconocimiento del originen de la variable.
+
+```{python}
+
+```
 
 ### Eleccion de modelo
 
@@ -634,8 +630,6 @@ plt.show()
 ```
 
 En validación, Previous Loan fue la variable con mayor importancia por permutación: al mezclar sus valores, el ROC AUC disminuyó aproximadamente 0,27 puntos en promedio. Le siguieron Loan interest Rate y Loan percentage, con disminuciones cercanas a 0,03 puntos. Esto indica que el modelo depende especialmente de Previous Loan para distinguir las clases, aunque no demuestra una relación causal ni indica por sí solo la dirección del efecto.
-
-### Se hara un analisis de sensibilidad elimando la columna previious loan debido a sospechas de fuga de datos, por el desconocimiento del originen de la variable.
 
 ```{python}
 
