@@ -89,10 +89,6 @@ prep = ColumnTransformer([
                          
 )
 
-# `prep` queda sin ajustar: cada pipeline lo ajusta dentro de la validación cruzada.
-# Para el PCA exploratorio usamos una copia ajustada solo con train.
-prep_pca = clone(prep)
-X_train_pca = prep_pca.fit_transform(feature_engineering.transform(X_train)) 
 ```
 
 ```{python}
@@ -174,7 +170,7 @@ plt.title('Regression Lineal Umbral 0,5')
 plt.show()
 ```
 
-### El recall y la especificidad dieron   0,73 y 0,94 respectivamente,
+### El recall y la especificidad dieron 0,73 y 0,94 respectivamente,
 
 Esto es del total de los que se aceptan historicamente el modelo recahza al 20%, y del los historicamente rechazados, el modelo solo acepta al 9 %
 
@@ -242,7 +238,7 @@ best_tresh_score_linear
 
 ```
 
-### Con el umbral de 0,38 aprox, encontramos un recall de 0,8 y una especicidad de 0.91, lo cual indica una mejora respecto al umbral anterior,  y en cuanto a la diferencia entre metricas de train y val encontramos
+### Con el umbral de 0,38 aprox, encontramos un recall de 0,8 y una especicidad de 0.91, lo cual indica una mejora respecto al umbral anterior, y en cuanto a la diferencia entre metricas de train y val encontramos
 
 recall = 2.6% especificcidad = 0.4% aproximadamente lo cual no indica quie haya muicho overfiting
 
@@ -332,7 +328,7 @@ plt.title('Arbol de Descision Umbral 0,5')
 plt.show()
 ```
 
-### Con un 0.97de especificidad y un 0,73  de recall las metricas dieron un poco mejor sus valores que para la regression, aun asi veamos el umbral
+### Con un 0.97de especificidad y un 0,73 de recall las metricas dieron un poco mejor sus valores que para la regression, aun asi veamos el umbral
 
 ### Graficamos ROC AUC , para ver si podemos mejorar el umbral
 
@@ -467,6 +463,8 @@ plt.title('Ra dom Forest Umbral 0,5')
 plt.show()
 ```
 
+### El modelo obtuvo 0.97 de especificidad y 0.76 de recall,  por lo tanto no se alncazaria el recall esperado al menos en este umbral.
+
 ```{python}
 RocCurveDisplay.from_predictions(
     y_val,
@@ -528,7 +526,7 @@ best_tresh_score_forest
 
 ### Selección del umbral
 
-El umbral seleccionado (`umbral_rf`) es el que maximiza la especificidad entre los puntos con recall superior al 80 % en validación.
+Vemos que un umbral de 0.43 alcanzamos el mnimo recall esperado y una especificidad de 0.96, sin embargo estos tiene 20% y 4% de diferencia respecto a train dadonos un overfitting algo alto.
 
 ### Volvemos a calcular las metricas
 
@@ -565,7 +563,17 @@ best_tresh_score_final
 
 En validación, el random forest reduce los falsos positivos frente a la regresión logística con un recall similar. Las métricas exactas de ambos modelos están en `best_tresh_score_final`.
 
-### Se hara un analisis de sensibilidad elimando la columna previious loan debido a sospechas de fuga de datos, por el desconocimiento del originen de la variable.
+Ahora si bien todos los modelos alcanzaaron el minimo esperado, y algunos tuvieron un rendimiento mayor a otros, nos quedaremos con el que minimice la diferencia entre train y test, para evitar elegir un modelo que haya memorizado los datos.
+
+El candidato ideal para esto seria el Arbol de Descision. alcanzando :
+
+recall_train : 0.889, recall_val : 0.86, especificidad_train : 0.904 especificidad_val:0.905.
+
+Recall : Esto nos indica que de cada 100 clientes que el historico aceptaria, el modelo acepta a 86 y rechaza a 14.
+
+Especificidad: Esto nos indica que de cada 100 clientes que el modelo rechazaria el modelo rechaza a 90 y aceptaria erroneamente a 10
+
+### Se hara un analisis de sensibilidad elimando la columna previous loan debido a sospechas de fuga de datos, por el desconocimiento del originen de la variable.
 
 ```{python}
 
@@ -640,8 +648,85 @@ plt.show()
 En validación, Previous Loan fue la variable con mayor importancia por permutación: al mezclar sus valores, el ROC AUC disminuyó aproximadamente 0,27 puntos en promedio. Le siguieron Loan interest Rate y Loan percentage, con disminuciones cercanas a 0,03 puntos. Esto indica que el modelo depende especialmente de Previous Loan para distinguir las clases, aunque no demuestra una relación causal ni indica por sí solo la dirección del efecto.
 
 ```{python}
+dummy = ['Gender','Education','Home Onwership','Loan Intent']
+scaler = ['Age','Person Income','Loan Amount','Loan interest Rate','Loan percentage','Credit Score','Employee Experience','Credit History']
+# Ojo: "Interest Burden" se crea en create_features; si quieres usarla,
+# agrégala a `scaler` (es numérica).
 
+def create_features(X):
+    if isinstance(X, pl.DataFrame):
+        return X.with_columns(
+            (
+                pl.col("Loan Amount") *
+                pl.col("Loan interest Rate") /
+                pl.col("Person Income")
+            ).alias("Interest Burden")
+        )
+
+    # permutation_importance entrega pandas; el pipeline debe aceptar ambos.
+    X = X.copy()
+    X["Interest Burden"] = (
+        X["Loan Amount"] * X["Loan interest Rate"] / X["Person Income"]
+    )
+    return X
+
+feature_engineering = FunctionTransformer(create_features)
+
+st = StandardScaler()
+oe = OrdinalEncoder(categories=[["No", "Yes"]])
+prep = ColumnTransformer([
+    ('num', st, scaler),
+    ('cat', OneHotEncoder(handle_unknown='ignore'), dummy),
+ 
+]
+                         
+)
+
+pipeline_dt = make_pipeline(
+    feature_engineering,
+    prep,
+    DecisionTreeClassifier(random_state=2)
+)
+
+grid_dt = [{
+    'decisiontreeclassifier__max_depth': [3,5,12,16,20],
+    'decisiontreeclassifier__min_samples_leaf': [1,10,50,100],
+    'decisiontreeclassifier__criterion': ['gini', 'entropy']
+}]
+
+gv_dt = GridSearchCV(
+    estimator=pipeline_dt,
+    param_grid=grid_dt,
+    cv=10,
+    refit=True,
+    n_jobs=4,
+    scoring='roc_auc'
+)
+gv_dt.fit(X_train.drop( 'Previous Loan'), y_train)
+
+
+model  = gv_dt.best_estimator_
+
+y_pred = model.predict(X_val.drop('Previous Loan'))
+print(classification_report(y_val,y_pred))
 ```
+
+```{python}
+y_pred_proba = model.predict_proba(X_val.drop('Previous Loan'))[:, 1]
+RocCurveDisplay.from_predictions(
+    y_val,
+    y_pred_proba,
+    name="Random Forest"
+)
+
+plt.plot([0, 1], [0, 1], linestyle="--", color="gray")
+plt.grid(alpha=0.3)
+plt.show()
+```
+
+### Eliminando la columna vemos 0.97 de especificidad y 0.64 de recall, indicandonos que si bien el rendimiento a bajado(pudiendo ver esto tambien en la curva ROC AUC donde vemos que para aumentar el recall hay que aumentar la TFP mas que en los demas) los resultados no fueron tan pesimista como si lo fueran si esa variable fuera una predictora unica.
+
+### Como no se tiene informacion del origen de esta variable ( Si se conoce antes o despues de saber el resultado de Loan Status) y este trabajo tiene fines ilustrativos, se decidira seguir con ella para la realizacion del modelo final.
 
 ### Despliegue del modelo:
 
