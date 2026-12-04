@@ -174,7 +174,7 @@ plt.title('Regression Lineal Umbral 0,5')
 plt.show()
 ```
 
-### El recall y la especificidad dieron bastanmte alto 0,8 y 0,91 respectivamente,
+### El recall y la especificidad dieron   0,73 y 0,94 respectivamente,
 
 Esto es del total de los que se aceptan historicamente el modelo recahza al 20%, y del los historicamente rechazados, el modelo solo acepta al 9 %
 
@@ -242,11 +242,9 @@ best_tresh_score_linear
 
 ```
 
-### Con el umbral de 0,38 aprox, encontramos un recall de 0,8 y una especicidad de 0.91, lo cual en si no supere una mejora muy elebada, pero los resultados fueron simialres.
+### Con el umbral de 0,38 aprox, encontramos un recall de 0,8 y una especicidad de 0.91, lo cual indica una mejora respecto al umbral anterior,  y en cuanto a la diferencia entre metricas de train y val encontramos
 
-### Asi mismo tambien vemos que la diferencia de recall entre val y train es \< a 0,02 y de especificidad es de \< 0,01
-
-### Indicando que no tendriamos overfitiing.
+recall = 2.6% especificcidad = 0.4% aproximadamente lo cual no indica quie haya muicho overfiting
 
 ### Volvemos a calcular las metricas
 
@@ -277,12 +275,6 @@ Con el umbral de clasificación seleccionado (`umbral_lr`), se registraron los s
 - **Especificidad (91 %):** de cada 100 solicitudes registradas como rechazadas, el modelo predice correctamente el rechazo de aproximadamente 91.
 
 Estos valores describen la reproducción de las decisiones observadas, no el riesgo real de impago. El umbral se eligió maximizando la especificidad entre los puntos con recall superior al 80 %.
-
-Estos resultados deberán contrastarse posteriormente sobre el conjunto de test independiente para evaluar la capacidad de generalización del modelo.
-
-```{python}
-best_tresh_score_linear
-```
 
 La matriz de confusión anterior y la tabla `best_tresh_score_linear` resumen los aciertos y errores en validación.
 
@@ -340,6 +332,8 @@ plt.title('Arbol de Descision Umbral 0,5')
 plt.show()
 ```
 
+### Con un 0.97de especificidad y un 0,73  de recall las metricas dieron un poco mejor sus valores que para la regression, aun asi veamos el umbral
+
 ### Graficamos ROC AUC , para ver si podemos mejorar el umbral
 
 ```{python}
@@ -365,7 +359,7 @@ results_dt = pd.DataFrame({
     "recall": tpr,
     "specificity": 1 - fpr,
 })
-results_dt[results_dt['recall'] > 0.8].sort_values(by=['specificity','recall'],ascending=False).head(15)
+results_dt[results_dt['recall'] > 0.8].sort_values(by=['specificity','recall'],ascending=False)
 ```
 
 ```{python}
@@ -397,7 +391,9 @@ best_tresh_score_tree['specificity_train'] = tn / (tn + fp)
 best_tresh_score_tree
 ```
 
-En la curva observada, alcanzar un recall superior a 0,80 requiere aceptar una tasa elevada de falsos positivos. Por ello, se mantiene solo como referencia en esta comparación preliminar.
+### Vemops que la especificidad bajo de 97 a 90 pero auntamos casi 10 puntos el recall teniendo
+
+recall = .86 , especificidad = .905 con una diferencia con train de recall = 2.9% y especificidad = 0.1% dando practicamente nada de overfitting.
 
 ### Volvemos a calcular las metricas
 
