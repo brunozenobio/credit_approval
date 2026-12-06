@@ -25,7 +25,7 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import roc_auc_score,ConfusionMatrixDisplay,classification_report,RocCurveDisplay,roc_curve,confusion_matrix
 from sklearn.inspection import permutation_importance
 
-
+from feature_engineering import create_features
 
 ```
 
@@ -54,27 +54,12 @@ Las variables numéricas se estandarizan y las categóricas se convierten median
 ```{python}
 ## Tal vez education pueda ser one hot encoder
 dummy = ['Gender','Education','Home Onwership','Loan Intent']
-scaler = ['Age','Person Income','Loan Amount','Loan interest Rate','Loan percentage','Credit Score','Employee Experience','Credit History']
+scaler = ['Age','Person Income','Loan Amount','Loan interest Rate','Loan percentage','Credit Score','Employee Experience','Credit History','Interest Burden']
 # Ojo: "Interest Burden" se crea en create_features; si quieres usarla,
 # agrégala a `scaler` (es numérica).
 label = ['Previous Loan']
 
-def create_features(X):
-    if isinstance(X, pl.DataFrame):
-        return X.with_columns(
-            (
-                pl.col("Loan Amount") *
-                pl.col("Loan interest Rate") /
-                pl.col("Person Income")
-            ).alias("Interest Burden")
-        )
 
-    # permutation_importance entrega pandas; el pipeline debe aceptar ambos.
-    X = X.copy()
-    X["Interest Burden"] = (
-        X["Loan Amount"] * X["Loan interest Rate"] / X["Person Income"]
-    )
-    return X
 
 feature_engineering = FunctionTransformer(create_features)
 
@@ -107,9 +92,10 @@ pipeline_lr = make_pipeline(
 )
 
 grid_param_lr = [{
-    'logisticregression__C': np.linspace(-3, 2, 10),
+    'logisticregression__C': np.linspace(0, 2, 10),
     'logisticregression__solver': ['saga'],
-    'logisticregression__l1_ratio': np.linspace(1e-3, 1, 10)
+    'logisticregression__l1_ratio': np.linspace(1e-3, 1, 10),
+    'logisticregression__penalty': ['elasticnet']
 }]
 
 gv_lr = GridSearchCV(
@@ -170,7 +156,7 @@ plt.title('Regression Lineal Umbral 0,5')
 plt.show()
 ```
 
-### El recall y la especificidad dieron 0,73 y 0,94 respectivamente,
+### El recall y la especificidad dieron 0,74 y 0,94 respectivamente,
 
 Esto es del total de los que se aceptan historicamente el modelo recahza al 20%, y del los historicamente rechazados, el modelo solo acepta al 9 %
 
@@ -238,7 +224,7 @@ best_tresh_score_linear
 
 ```
 
-### Con el umbral de 0,38 aprox, encontramos un recall de 0,8 y una especicidad de 0.91, lo cual indica una mejora respecto al umbral anterior, y en cuanto a la diferencia entre metricas de train y val encontramos
+### Con el umbral de 0,4 aprox, encontramos un recall de 0,8 y una especicidad de 0.91, lo cual indica una mejora respecto al umbral anterior, y en cuanto a la diferencia entre metricas de train y val encontramos
 
 recall = 2.6% especificcidad = 0.4% aproximadamente lo cual no indica quie haya muicho overfiting
 
@@ -268,7 +254,7 @@ Con el umbral de clasificación seleccionado (`umbral_lr`), se registraron los s
 
 - **Recall (80 %):** de cada 100 solicitudes registradas como aprobadas, el modelo predice correctamente la aprobación de aproximadamente 81.
 
-- **Especificidad (91 %):** de cada 100 solicitudes registradas como rechazadas, el modelo predice correctamente el rechazo de aproximadamente 91.
+- **Especificidad (92 %):** de cada 100 solicitudes registradas como rechazadas, el modelo predice correctamente el rechazo de aproximadamente 91.
 
 Estos valores describen la reproducción de las decisiones observadas, no el riesgo real de impago. El umbral se eligió maximizando la especificidad entre los puntos con recall superior al 80 %.
 
@@ -328,7 +314,7 @@ plt.title('Arbol de Descision Umbral 0,5')
 plt.show()
 ```
 
-### Con un 0.97de especificidad y un 0,73 de recall las metricas dieron un poco mejor sus valores que para la regression, aun asi veamos el umbral
+### Con un 0.96 de especificidad y un 0,76 de recall las metricas dieron un poco mejor sus valores que para la regression, aun asi veamos el umbral
 
 ### Graficamos ROC AUC , para ver si podemos mejorar el umbral
 
@@ -387,9 +373,9 @@ best_tresh_score_tree['specificity_train'] = tn / (tn + fp)
 best_tresh_score_tree
 ```
 
-### Vemops que la especificidad bajo de 97 a 90 pero auntamos casi 10 puntos el recall teniendo
+### Vemops que la especificidad bajo de 97 a 94 pero auntamos casi 10 puntos el recall teniendo
 
-recall = .86 , especificidad = .905 con una diferencia con train de recall = 2.9% y especificidad = 0.1% dando practicamente nada de overfitting.
+recall = .80 , especificidad = .94 con una diferencia con train de recall = 2.9% y especificidad = 0.1% dando practicamente nada de overfitting.
 
 ### Volvemos a calcular las metricas
 
@@ -423,9 +409,10 @@ pipeline_rf = make_pipeline(
 )
 
 grid_rf = [{
-    'randomforestclassifier__max_depth': [25, 50, 100, 150, 200, 250],
+    'randomforestclassifier__max_depth': [5,25, 50, 100, 150, 200, 250],
     'randomforestclassifier__criterion': ['gini', 'entropy'],
-    'randomforestclassifier__n_estimators': [50, 100, 200, 250, 300]
+    'randomforestclassifier__n_estimators': [50, 100, 200, 250, 300],
+    'randomforestclassifier__min_samples_leaf':[1,10,50]
 }]
 
 gv_rf = GridSearchCV(
@@ -463,7 +450,7 @@ plt.title('Ra dom Forest Umbral 0,5')
 plt.show()
 ```
 
-### El modelo obtuvo 0.97 de especificidad y 0.76 de recall,  por lo tanto no se alncazaria el recall esperado al menos en este umbral.
+### El modelo obtuvo 0.97 de especificidad y 0.75 de recall, por lo tanto no se alncazaria el recall esperado al menos en este umbral.
 
 ```{python}
 RocCurveDisplay.from_predictions(
@@ -526,7 +513,7 @@ best_tresh_score_forest
 
 ### Selección del umbral
 
-Vemos que un umbral de 0.43 alcanzamos el mnimo recall esperado y una especificidad de 0.96, sin embargo estos tiene 20% y 4% de diferencia respecto a train dadonos un overfitting algo alto.
+Vemos que un umbral de 0.42 alcanzamos el minimo recall esperado y una especificidad de 0.96, sin embargo estos tiene 20% y 4% de diferencia respecto a train dadonos un overfitting algo alto.
 
 ### Volvemos a calcular las metricas
 
@@ -575,22 +562,18 @@ Especificidad: Esto nos indica que de cada 100 clientes que el modelo rechazaria
 
 ### Se hara un analisis de sensibilidad elimando la columna previous loan debido a sospechas de fuga de datos, por el desconocimiento del originen de la variable.
 
-```{python}
-
-```
-
 ### Eleccion de modelo
 
 Una vez fijados el modelo y el umbral, se evalúan en el conjunto de prueba reservado.
 
 ```{python}
-y_proba_test_rf = best_model_rf.predict_proba(X_test)[:, 1]
-y_pred_test_rf = (y_proba_test_rf >= umbral_rf).astype(int)
+y_proba_test_dt = best_model_dt.predict_proba(X_test)[:, 1]
+y_pred_test_dt = (y_proba_test_dt >= umbral_dt).astype(int)
 
-print("ROC AUC en test:", roc_auc_score(y_test, y_proba_test_rf))
-print("\n", classification_report(y_test, y_pred_test_rf))
+print("ROC AUC en test:", roc_auc_score(y_test, y_proba_test_dt))
+print("\n", classification_report(y_test, y_pred_test_dt))
 
-tn, fp, fn, tp = confusion_matrix(y_test, y_pred_test_rf).ravel()
+tn, fp, fn, tp = confusion_matrix(y_test, y_pred_test_dt).ravel()
 
 print("Recall clase 1:", tp / (tp + fn))
 print("Especificidad:", tn / (tn + fp))
@@ -733,5 +716,20 @@ plt.show()
 Para poder desplegar el modelo para usarlo en una app para hacer predicciones, vamoss a exportar el modelo y los datos de test, (ya que no fueron usados para entrenar el modelo nio para ajustarlo)
 
 ```{python}
-X_test
+modelo_final = best_model_dt
+umbral_final = umbral_dt
+
+import joblib
+joblib.dump({"model": modelo_final, "threshold": umbral_final}, "modelo.joblib")
+```
+
+```{python}
+df  = pl.DataFrame(X_test)
+df = (df . with_columns(y_test.alias('Loan Status'))
+                  )
+df.write_csv('data/gold/test_data.csv')
+```
+
+```{python}
+
 ```
