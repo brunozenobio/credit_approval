@@ -22,7 +22,20 @@ library(ggplot2)
 library(plotly) # para hacer los graficos interactivos 
 library(DT) # para tablas interactivas
 
+
+dashboard_theme <- bs_theme(
+  version = 5,
+  bg = "#eef3f8",
+  fg = "#152b3c",
+  primary = "#075e59",
+  base_font = font_collection("system-ui", "sans-serif"),
+  "border-radius" = "0.75rem"
+)
+
 ui <- fluidPage(
+  theme = dashboard_theme,
+  title = "Credit Approval",
+  lang = "es",
   titlePanel('Presentacion modelo de Arbol para la aprobacion de prestamos'),
   tabsetPanel(
     ##Panel 1
