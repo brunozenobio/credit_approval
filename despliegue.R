@@ -1,6 +1,6 @@
 ### IMPORTAMOS EL MODELO Y LOS DATOS DE TESTEO
 library(reticulate)
-use_virtualenv('/Users/brunozenobio/projects/credit_appoval/.venv',required=TRUE)
+use_virtualenv('/home/bruno/Projects/r_proyects/credit_approval/.venv',required=TRUE)
 py_config()
 
 joblib <- import('joblib')
@@ -28,8 +28,11 @@ ui <- fluidPage(
     ##Panel 1
     tabPanel('Resultado en volumenes de datos',
     value_box(title = 'Registros',value=nrow(datos)),
-      plotOutput('distribucion_y')
+    plotOutput('distribucion_y'),
+    sliderInput('treshold','Treshold',1,100,50,5),
+    tableOutput('confussion_m')
     ),
+    
       
   ##Panel2
     tabPanel('Predicciones puntuales')
@@ -43,6 +46,19 @@ server <- function(input,output,session){
   output$distribucion_y <- renderPlot({
     ggplot(datos,aes(x=`Loan Status`,fill=`Loan Status`))+geom_bar()
   })
+  tresh <- reactive({
+    req(input$treshold)
+    input$treshold})
+  proba <- model$model$predict_proba((datos |> select(-`Loan Status`)))[,2]
+  pred <- reactive({
+  as.integer(proba > tresh() / 100)
+  })
+ 
+  output$confussion_m <- renderTable({
+  confussion <- table(Real = factor(datos$`Loan Status`,levels=c(0,1)),Predicho=factor(pred(),levels=c(0,1)))
+  as.data.frame.matrix(confussion)
+
+  },rownames=TRUE)
 }
 
 shinyApp(ui,server)

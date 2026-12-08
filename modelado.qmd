@@ -550,21 +550,25 @@ best_tresh_score_final
 
 En validación, el random forest reduce los falsos positivos frente a la regresión logística con un recall similar. Las métricas exactas de ambos modelos están en `best_tresh_score_final`.
 
-Ahora si bien todos los modelos alcanzaaron el minimo esperado, y algunos tuvieron un rendimiento mayor a otros, nos quedaremos con el que minimice la diferencia entre train y test, para evitar elegir un modelo que haya memorizado los datos.
+Ahora si bien todos los modelos alcanzaaron el minimo esperado, y algunos tuvieron un rendimiento mayor a otros, nos quedaremos con el que minimice la diferencia entre train y validacion, para evitar elegir un modelo que haya memorizado los datos.
 
 El candidato ideal para esto seria el Arbol de Descision. alcanzando :
 
-recall_train : 0.889, recall_val : 0.86, especificidad_train : 0.904 especificidad_val:0.905.
+recall_train : 0.83 recall_val : 0.80, especificidad_train : 0.94 especificidad_val:0.94.
 
-Recall : Esto nos indica que de cada 100 clientes que el historico aceptaria, el modelo acepta a 86 y rechaza a 14.
+**Recall (80,1 %):** de cada 100 solicitudes históricamente aprobadas, el árbol clasifica aproximadamente 80 como aprobadas y 20 como rechazadas.
 
-Especificidad: Esto nos indica que de cada 100 clientes que el modelo rechazaria el modelo rechaza a 90 y aceptaria erroneamente a 10
+**Especificidad (94 %):** de cada 100 solicitudes históricamente rechazadas, el árbol clasifica aproximadamente 94 como rechazadas y 6 como aprobadas.
 
 ### Se hara un analisis de sensibilidad elimando la columna previous loan debido a sospechas de fuga de datos, por el desconocimiento del originen de la variable.
 
 ### Eleccion de modelo
 
 Una vez fijados el modelo y el umbral, se evalúan en el conjunto de prueba reservado.
+
+### En validación, el random forest alcanzó una especificidad del 96 % y un recall cercano al 80 %. En entrenamiento, ambas métricas fueron del 100 %. La caída fue mayor en recall (20 puntos porcentuales) que en especificidad (4 puntos). Elegí el árbol de decisión porque también cumplió el requisito de recall y mostró una brecha menor entre entrenamiento y validación, aunque a costa de una menor especificidad en validación.
+
+### Con los umbrales seleccionados, ambos modelos identificaron aproximadamente el 80 % de las aprobaciones históricas en validación. El random forest consiguió mayor especificidad, pero su recall cayó unos 20 puntos porcentuales respecto del entrenamiento, frente a 2,9 puntos en el árbol. Elegí el árbol porque en este ejercicio prioricé esa menor brecha, aun a costa de clasificar más rechazos históricos como aprobaciones.
 
 ```{python}
 y_proba_test_dt = best_model_dt.predict_proba(X_test)[:, 1]
@@ -631,32 +635,9 @@ plt.show()
 En validación, Previous Loan fue la variable con mayor importancia por permutación: al mezclar sus valores, el ROC AUC disminuyó aproximadamente 0,27 puntos en promedio. Le siguieron Loan interest Rate y Loan percentage, con disminuciones cercanas a 0,03 puntos. Esto indica que el modelo depende especialmente de Previous Loan para distinguir las clases, aunque no demuestra una relación causal ni indica por sí solo la dirección del efecto.
 
 ```{python}
-dummy = ['Gender','Education','Home Onwership','Loan Intent']
-scaler = ['Age','Person Income','Loan Amount','Loan interest Rate','Loan percentage','Credit Score','Employee Experience','Credit History']
-# Ojo: "Interest Burden" se crea en create_features; si quieres usarla,
-# agrégala a `scaler` (es numérica).
-
-def create_features(X):
-    if isinstance(X, pl.DataFrame):
-        return X.with_columns(
-            (
-                pl.col("Loan Amount") *
-                pl.col("Loan interest Rate") /
-                pl.col("Person Income")
-            ).alias("Interest Burden")
-        )
-
-    # permutation_importance entrega pandas; el pipeline debe aceptar ambos.
-    X = X.copy()
-    X["Interest Burden"] = (
-        X["Loan Amount"] * X["Loan interest Rate"] / X["Person Income"]
-    )
-    return X
-
 feature_engineering = FunctionTransformer(create_features)
 
 st = StandardScaler()
-oe = OrdinalEncoder(categories=[["No", "Yes"]])
 prep = ColumnTransformer([
     ('num', st, scaler),
     ('cat', OneHotEncoder(handle_unknown='ignore'), dummy),
@@ -699,7 +680,7 @@ y_pred_proba = model.predict_proba(X_val.drop('Previous Loan'))[:, 1]
 RocCurveDisplay.from_predictions(
     y_val,
     y_pred_proba,
-    name="Random Forest"
+    name="Árbol sin Previous Loan"
 )
 
 plt.plot([0, 1], [0, 1], linestyle="--", color="gray")
@@ -707,7 +688,23 @@ plt.grid(alpha=0.3)
 plt.show()
 ```
 
-### Eliminando la columna vemos 0.97 de especificidad y 0.64 de recall, indicandonos que si bien el rendimiento a bajado(pudiendo ver esto tambien en la curva ROC AUC donde vemos que para aumentar el recall hay que aumentar la TFP mas que en los demas) los resultados no fueron tan pesimista como si lo fueran si esa variable fuera una predictora unica.
+```{python}
+fpr, tpr, thresholds = roc_curve(
+    y_val, y_pred_proba, pos_label=1, drop_intermediate=False
+)
+
+results_dt_sin_previous_loan = pd.DataFrame({
+    "Model": 'Árbol sin Previous Loan',
+    "threshold": thresholds,
+    "recall": tpr,
+    "specificity": 1 - fpr,
+})
+results_dt_sin_previous_loan.query("recall > 0.8").sort_values(
+    by=['specificity', 'recall'], ascending=False
+).head(15)
+```
+
+### Eliminando la columna vemos 0.97 de especificidad y 0.64 de recall, indicandonos que si bien el rendimiento a bajado(pudiendo ver esto tambien en la curva ROC AUC donde vemos que para aumentar el recall hay que aumentar la TFP mas que en los demas) los resultados no fueron tan pesimista como si lo fueran si esa variable fuera una predictora unica.  Ademas haciendo un analisis del umbral, como se predijo de la curva ROC AUC, para un recall elebaddo (0.8) no se logra obtener una especificidad de mas 0.83.
 
 ### Como no se tiene informacion del origen de esta variable ( Si se conoce antes o despues de saber el resultado de Loan Status) y este trabajo tiene fines ilustrativos, se decidira seguir con ella para la realizacion del modelo final.
 
@@ -731,5 +728,4 @@ df.write_csv('data/gold/test_data.csv')
 ```
 
 ```{python}
-
 ```

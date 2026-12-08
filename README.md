@@ -1,78 +1,98 @@
-# Predicción de aprobación de préstamos
+# ¿Se puede predecir la aprobación histórica de un préstamo?
 
-Proyecto de clasificación desarrollado en Python para explorar si, a partir de características de una solicitud, es posible predecir la decisión de aprobación registrada en un conjunto de datos.
+Comparé una regresión logística, un árbol de decisión y un random forest para reproducir las decisiones registradas en 45.000 solicitudes. Elegí el **árbol de decisión**: en la prueba final identificó el **81,6 % de las aprobaciones** y el **93,6 % de los rechazos**. El proyecto combina análisis y modelado en Python con un prototipo de visualización en R Shiny, todavía en desarrollo.
 
-> **Uso educativo:** este proyecto es una demostración de análisis de datos y aprendizaje automático. No está diseñado para tomar decisiones crediticias reales. El modelo reproduce patrones de decisiones registradas; no predice directamente el incumplimiento de pago.
+La pregunta es qué solicitudes **figuran como aprobadas**, no quién pagará un préstamo. Los datos no incluyen los pagos posteriores y el proyecto tiene fines educativos.
 
-## Datos
+## Datos y exploración
 
-Se utiliza el [Loan Approval Dataset de Kaggle](https://www.kaggle.com/datasets/muhammadmusharraf444/loan-approval-dataset/data). También se consultó el [repositorio del autor](https://github.com/Muhammad-Musharraf/Loan-Approved-Prediction-ML-Project), cuya documentación indica la interpretación de la variable objetivo. El archivo utilizado contiene **45.000 registros** y se encuentra en [`data/bronce/loan_data_new.csv`](data/bronce/loan_data_new.csv).
+Utilicé el [Loan Approval Dataset de Kaggle](https://www.kaggle.com/datasets/muhammadmusharraf444/loan-approval-dataset/data). Según el [repositorio del autor](https://github.com/Muhammad-Musharraf/Loan-Approved-Prediction-ML-Project), `Loan Status = 1` indica aprobación y `0`, rechazo. El archivo original contiene **10.000 aprobaciones y 35.000 rechazos**. Predecir siempre «rechazo» acertaría en casi el 78 % de los casos sin identificar una sola aprobación; por eso la exactitud global no fue mi criterio de selección.
 
-### Variables
+En [`prepocess_data.qmd`](prepocess_data.qmd) revisé las variables por clase con gráficos de barras, histogramas, densidades y diagramas de caja, además de una matriz de correlación entre variables numéricas. Las principales decisiones fueron:
 
-| Variable | Descripción |
+| Qué revisé | Qué encontré y qué decidí |
 | --- | --- |
-| `Age` | Edad de la persona solicitante. |
-| `Gender` | Género de la persona solicitante. |
-| `Education` | Nivel educativo. |
-| `Person Income` | Ingresos de la persona solicitante. |
-| `Employee Experience` | Años de experiencia laboral. |
-| `Home Onwership` | Situación habitacional. |
-| `Loan Amount` | Monto solicitado. |
-| `Loan Intent` | Finalidad del préstamo. |
-| `Loan interest Rate` | Tasa de interés asociada al préstamo. |
-| `Loan percentage` | Proporción entre el monto del préstamo y los ingresos. |
-| `Credit History` | Antigüedad del historial crediticio, presumiblemente en años. |
-| `Credit Score` | Puntuación crediticia de la persona solicitante. |
-| `Previous Loan` | Indicador de antecedentes crediticios; su significado exacto requiere verificación. |
-| `Loan Status` | Variable objetivo: `0` = rechazado; `1` = aprobado, según el repositorio del autor. |
+| Calidad de los registros | En el CSV original no hay campos vacíos ni filas idénticas. Excluí siete registros con edades de 100 años o más por considerarlos atípicos para este análisis. Quedaron 44.993 solicitudes. |
+| Ingresos y monto solicitado | Usé `log1p` para visualizar la cola de ingresos. Conservé los ingresos y montos altos: un valor extremo por sí solo no bastaba para declararlo erróneo. El modelo utiliza el ingreso original. |
+| Vivienda, finalidad y perfil personal | Comparé las proporciones de aprobación por situación habitacional, finalidad, género y educación. También examiné experiencia laboral, antigüedad del historial y puntaje crediticio. Las diferencias entre grupos son descriptivas. |
+| Tasa y proporción préstamo/ingreso | Contrasté la distribución de `Loan percentage` con la del cociente calculado a partir del monto y el ingreso. Las distribuciones fueron similares y conservé la variable. |
+| Antecedentes (`Previous Loan`) | Ninguno de los 22.858 registros originales con valor `Yes` figura como aprobado. Esta separación motivó una comparación específica con y sin la variable. |
 
-## Análisis y modelado
+> **Espacio para gráfico:** distribución de clases y proporción de aprobaciones según `Previous Loan`.
 
-1. **Exploración de datos:** en [`prepocess_data.qmd`](prepocess_data.qmd) se revisan valores faltantes, duplicados, valores atípicos y distribuciones de las variables en relación con la clase objetivo.
-2. **Preparación:** en [`modelado.qmd`](modelado.qmd), las variables numéricas se estandarizan y las categóricas se codifican con *one-hot encoding*. Las transformaciones forman parte de los pipelines de modelado.
-3. **Comparación:** se entrenan una regresión logística, un árbol de decisión y un random forest, utilizando validación cruzada y ROC AUC para la búsqueda de hiperparámetros.
-4. **Selección y evaluación:** se comparan modelos y umbrales en validación; el conjunto de prueba se reserva para la evaluación final.
-5. **Interpretabilidad:** se utiliza importancia por permutación para observar cuánto disminuye el ROC AUC al alterar cada variable.
+## Diseño del experimento
 
-La división es estratificada: **64 % entrenamiento**, **16 % validación** y **20 % prueba**.
+1. **Separación de datos.** Dividí las solicitudes de forma estratificada en entrenamiento (64 %), validación (16 %) y prueba (20 %), con semilla 2. Usé validación para comparar modelos y umbrales, y reservé prueba para evaluar la elección final.
+2. **Preparación.** Dentro de cada *pipeline*, estandaricé las variables numéricas, apliqué *one-hot encoding* a género, educación, vivienda y finalidad, y codifiqué `Previous Loan` como indicador binario. Incorporé `Interest Burden = Loan Amount × Loan interest Rate / Person Income` para relacionar monto, tasa e ingreso en una sola variable. La misma transformación se utiliza al entrenar y al predecir.
+3. **Ajuste.** Con `GridSearchCV` y validación cruzada de diez particiones sobre entrenamiento, comparé regularización en la regresión logística, profundidad y tamaño mínimo de hoja en los árboles, y número de árboles en el bosque. Usé ROC AUC para comparar la capacidad de ordenar las solicitudes antes de fijar un umbral.
+4. **Elección del umbral.** Para cada modelo seleccioné en validación el umbral con mayor **especificidad** entre los que lograban **recall de aprobaciones superior a 0,80**. La hipótesis del ejercicio es que interesa limitar las aprobaciones que contradicen un rechazo histórico, pero seguir reconociendo al menos cuatro de cada cinco aprobaciones. El mínimo es exploratorio; el dataset no permite asignar un costo financiero a esos errores.
 
-## Planteamiento de negocio y criterio de evaluación
+## Comparación y elección del modelo
 
-La clase positiva es la solicitud registrada como **aprobada**. Los errores se interpretan en relación con esa decisión histórica:
+Resultados aproximados en **validación**, con un umbral elegido para cada modelo. La comparación por umbral y las métricas de entrenamiento están en `best_tresh_score_final`, en [`modelado.qmd`](modelado.qmd).
 
-| Error | Interpretación |
-| --- | --- |
-| **Falso positivo (FP)** | El modelo predice aprobación para una solicitud que figura como rechazada. |
-| **Falso negativo (FN)** | El modelo predice rechazo para una solicitud que figura como aprobada. |
+| Modelo | Recall de aprobaciones | Especificidad | Lectura |
+| --- | ---: | ---: | --- |
+| Regresión logística | ≈80 % | ≈91 % | Referencia lineal. Bajar el umbral respecto de 0,5 permitió alcanzar el recall buscado. |
+| Árbol de decisión | 80,1 % | ≈94 % | Su recall pasó de aproximadamente 83 % en entrenamiento a 80,1 % en validación. |
+| Random forest | ≈80 % | ≈96 % | Mayor especificidad en validación, con recall y especificidad del 100 % en entrenamiento. |
 
-### Hipótesis sobre los costos de los errores
+**¿Por qué elegí el árbol si el bosque reconoció más rechazos?** Con un recall de validación casi idéntico, el bosque identificó unos dos rechazos más por cada 100. Acepté esa diferencia porque prioricé la menor caída del recall entre entrenamiento y validación: unos **2,9 puntos porcentuales** en el árbol frente a **20 puntos** en el bosque. Esta fue una preferencia al seleccionar el modelo; la comparación en validación favorece al bosque si solo se considera la especificidad.
 
-La importancia de cada error depende del negocio y de sus objetivos. Para este ejercicio se plantea una entidad que no tiene problemas de captación de clientes y que quiere priorizar la reducción de decisiones de aprobación que se apartan de los rechazos históricos.
+> **Espacio para gráfico:** comparación de modelos con el umbral por defecto y el seleccionado.
+>
+> **Espacio para gráfico:** curvas ROC o matrices de confusión en validación, indicando el umbral de cada modelo.
 
-Desde una perspectiva financiera, se considera que aprobar un préstamo a una persona que posteriormente incumple podría generar pérdidas, mientras que rechazar una solicitud de una persona que habría pagado podría representar una oportunidad perdida de obtener ingresos por intereses. Bajo determinadas condiciones, la entidad podría considerar más grave el primer caso y querer limitarlo, sin dejar de aprobar una proporción razonable de solicitudes.
+## Evaluación final en prueba
 
-**Estas son hipótesis de negocio, no resultados medidos con este dataset.** Una solicitud rechazada en el registro no implica que la persona hubiera incumplido, ni una aprobada garantiza que haya pagado. Por eso, un FP o un FN respecto de las decisiones históricas no equivale directamente a una pérdida financiera. Para cuantificar esos costos harían falta datos de pago, montos recuperados y otras condiciones del préstamo.
+Apliqué el árbol guardado en [`modelo.joblib`](modelo.joblib) con su umbral de **0,3636** (redondeado) a las **8.999 solicitudes** de prueba. El **ROC AUC fue 0,966**.
 
-### Métricas y umbral
+- [ ] Agregar aquí la matriz de confusión del árbol de decisión en el conjunto de prueba, usando el umbral final.
 
-Como criterio exploratorio se busca **maximizar la especificidad** —la proporción de rechazos registrados que el modelo identifica correctamente—, manteniendo un **recall de la clase positiva superior a 0,80** —la proporción de aprobaciones registradas que el modelo identifica correctamente—. Si se optimizara solo la especificidad, rechazar todas las solicitudes daría el valor máximo, pero también dejaría de identificar todas las aprobaciones. El límite de recall se eligió de forma empírica como punto de partida, no como una regla de negocio validada.
+## ¿Cuánto depende el resultado de `Previous Loan`?
 
-ROC AUC resume la capacidad del modelo para ordenar las dos clases a través de distintos umbrales. Una vez seleccionado el modelo, el umbral se examina con recall y especificidad en validación y se evalúa en el conjunto de prueba.
+Examiné la pregunta de dos maneras:
 
-## Limitaciones
+- **Importancia por permutación en el random forest.** Al mezclar `Previous Loan` en validación, el ROC AUC cayó unos **0,27 puntos** en promedio en diez repeticiones. Para `Loan interest Rate` y `Loan percentage`, la caída fue de unos **0,03** en cada caso. Esto mide la dependencia del bosque respecto de esas variables, no su efecto causal ni la importancia exacta que les asigna el árbol elegido.
+- **Reentrenamiento del árbol sin `Previous Loan`.** Conservé las demás variables, incluida `Interest Burden`. Con el umbral por defecto obtuve aproximadamente **97 % de especificidad y 64 % de recall**. Al exigir de nuevo un recall superior al 80 %, la mejor especificidad quedó en torno al **83 %**, frente al **94 %** con `Previous Loan`. A un recall comparable, quitarla supone clasificar como aprobados unos once rechazos históricos más por cada cien.
 
-- Un falso positivo indica desacuerdo con una decisión histórica de rechazo; **no demuestra que la persona hubiera incumplido el pago**. El dataset no permite calcular directamente las pérdidas económicas de esos errores.
-- El significado exacto de `Previous Loan` necesita verificarse. Esta variable merece atención porque presenta una importancia elevada en el análisis.
-- No está claro si `Loan interest Rate` se conoce antes de la decisión de aprobación. Si se determina después, su uso podría introducir fuga de información.
-- La importancia por permutación describe cuánto cambia una métrica al alterar una variable; **no demuestra causalidad** ni indica por sí sola la dirección de su efecto.
-- Las conclusiones dependen de la procedencia y calidad de los datos, que no están completamente documentadas en las fuentes consultadas.
+**Decisión y limitación:** mantuve `Previous Loan` en el modelo educativo y documenté el resultado sin ella. Su significado exacto y el momento en que se registra no están verificados. Tampoco está claro si la tasa de interés ya se conoce al decidir la aprobación; esa incertidumbre afecta también a `Interest Burden`, que depende de la tasa. La capacidad predictiva observada no resuelve estas dudas sobre la procedencia de los datos.
+
+> **Espacio para gráfico:** importancia por permutación del bosque y comparación del árbol con y sin `Previous Loan`.
 
 ## Estructura del proyecto
 
 ```text
-├── data/bronce/loan_data_new.csv  # Dataset utilizado en el modelado
-├── prepocess_data.qmd             # Exploración de datos
-├── modelado.qmd                  # Modelado, evaluación e interpretabilidad
-└── README.md
+data/
+├── bronce/
+│   ├── loan_data_new.csv       # Fuente utilizada en este análisis
+│   ├── application_record.csv  # Archivo adicional, no utilizado en el modelo
+│   └── credit_record.csv       # Archivo adicional, no utilizado en el modelo
+├── silver/clean_loan.csv       # Datos tras la preparación
+└── gold/test_data.csv          # Solicitudes de prueba con su clase histórica
+prepocess_data.qmd              # Exploración y preparación
+feature_engineering.py          # Transformación compartida para Interest Burden
+modelado.qmd                    # Entrenamiento, umbrales, evaluación y sensibilidad
+modelo.joblib                   # Pipeline del árbol y umbral seleccionado
+despliegue.R                    # Prototipo de la app Shiny
+README.md
 ```
+
+## Tecnologías y reproducción
+
+- **Python:** Polars, pandas, NumPy y PyArrow para datos; scikit-learn para preprocesamiento, modelos y métricas; Matplotlib, seaborn y plotnine para visualización; joblib para guardar el pipeline y el umbral.
+- **Quarto y Jupyter:** documentos ejecutables que combinan el análisis en Python con su interpretación.
+- **R:** Shiny y bslib para la interfaz; reticulate para cargar el modelo de Python. El prototipo también carga tidyverse, ggplot2, plotly y DT.
+
+Para reproducir el análisis desde la raíz del repositorio, con Quarto y un entorno Python activo:
+
+```bash
+python -m pip install polars pandas numpy pyarrow scikit-learn matplotlib seaborn plotnine joblib jupyter
+export QUARTO_PYTHON="$(command -v python)"
+quarto render prepocess_data.qmd
+quarto render modelado.qmd
+```
+
+El primer documento genera `data/silver/clean_loan.csv`. El segundo vuelve a entrenar los modelos y escribe `modelo.joblib` y `data/gold/test_data.csv`; la búsqueda del random forest es la parte más costosa. Para consultar el código y los resultados resumidos aquí no es necesario reentrenar.
+
+**Estado de la app:** [`despliegue.R`](despliegue.R) es un prototipo local que carga el modelo y los datos de prueba. La interacción con el umbral y la pestaña de predicciones individuales siguen en desarrollo; la ruta del entorno Python en `use_virtualenv()` es local.
