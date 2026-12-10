@@ -704,7 +704,7 @@ results_dt_sin_previous_loan.query("recall > 0.8").sort_values(
 ).head(15)
 ```
 
-### Eliminando la columna vemos 0.97 de especificidad y 0.64 de recall, indicandonos que si bien el rendimiento a bajado(pudiendo ver esto tambien en la curva ROC AUC donde vemos que para aumentar el recall hay que aumentar la TFP mas que en los demas) los resultados no fueron tan pesimista como si lo fueran si esa variable fuera una predictora unica.  Ademas haciendo un analisis del umbral, como se predijo de la curva ROC AUC, para un recall elebaddo (0.8) no se logra obtener una especificidad de mas 0.83.
+### Eliminando la columna vemos 0.97 de especificidad y 0.64 de recall, indicandonos que si bien el rendimiento a bajado(pudiendo ver esto tambien en la curva ROC AUC donde vemos que para aumentar el recall hay que aumentar la TFP mas que en los demas) los resultados no fueron tan pesimista como si lo fueran si esa variable fuera una predictora unica. Ademas haciendo un analisis del umbral, como se predijo de la curva ROC AUC, para un recall elebaddo (0.8) no se logra obtener una especificidad de mas 0.83.
 
 ### Como no se tiene informacion del origen de esta variable ( Si se conoce antes o despues de saber el resultado de Loan Status) y este trabajo tiene fines ilustrativos, se decidira seguir con ella para la realizacion del modelo final.
 
@@ -728,4 +728,5 @@ df.write_csv('data/gold/test_data.csv')
 ```
 
 ```{python}
+model <- joblib.load('modelo.joblib')
 ```
