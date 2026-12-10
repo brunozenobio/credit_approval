@@ -728,5 +728,28 @@ df.write_csv('data/gold/test_data.csv')
 ```
 
 ```{python}
-model <- joblib.load('modelo.joblib')
+import joblib
+
+model = joblib.load('modelo.joblib')
 ```
+
+```{python}
+
+
+y_proba_pred = model.get('model').predict_proba(X_test)[:,1]
+y_pred = (y_proba_pred > model.get('threshold')).astype(int)
+```
+
+```{python}
+##Del total de negativos y_test == 0 cuantos mi modelo acepto y cuantos no
+## len(especificidad_aciertos[especificidad_aciertos == True]) / len(especificidad_aciertos) especificidad
+## lo que es lo mismo que el promedio ya que calcula True  = 1 (TN) y False = 0 (FP)
+especificidad_aciertos = y_pred[y_test == 0] == 0
+print(f'Especificidad {especificidad_aciertos.mean()}')
+```
+
+```{python}
+print(f' Tenemos un total de {len(especificidad_aciertos)} rechazos')
+```
+
+Para hacer bootrap vamos a tomar n muestras de 6999 valores con remplazo, para calcular los promedio(especificidad ) de cada muestra, asi haremos una distribucion y podremos proponer un intervalo de confianza a nuestra especificidad.
