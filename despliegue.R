@@ -20,6 +20,9 @@ library(ggplot2)
 library(plotly) # para hacer los graficos interactivos 
 library(DT) # para tablas interactivas
 
+# Reutilizar los mismos sorteos hace reproducible la comparación entre umbrales.
+n_remuestras <- 2000L
+sorteos_bootstrap <- withr::with_seed(1, runif(n_remuestras))
 
 dashboard_theme <- bs_theme(
   version = 5,
@@ -134,9 +137,75 @@ ui <- fluidPage(
               uiOutput("confussion_m")
             )
           )
+        ),
+        card(
+          class = "loan-panel",
+          card_header(tags$h2("Bootstrap de la especificidad")),
+          card_body(
+            tags$p(
+              "Se remuestrean con reemplazo los rechazos observados en prueba,",
+              "manteniendo fijo el modelo. Las líneas punteadas marcan",
+              "los percentiles 2,5 y 97,5 para el umbral actual."
+            ),
+            plotOutput("bootstrap_especificidad", height = "260px")
+          )
         )
       ),
-      tabPanel("Predicciones puntuales")
+      tabPanel(
+        "Predicciones puntuales",
+        layout_columns(
+          col_widths = breakpoints(xs = c(12, 12), lg = c(8, 4)),
+          gap = "1.25rem",
+          fill = FALSE,
+          card(
+            class = "loan-panel",
+            card_header(tags$h2("Simular una solicitud")),
+            card_body(
+              tags$p("Modificá los valores de ejemplo y pulsá «Predecir». Ingresá el monto y los ingresos en la misma moneda."),
+              tags$h3(class = "h6", "Datos de la persona"),
+              layout_columns(
+                col_widths = breakpoints(xs = c(12, 12, 12), md = c(4, 4, 4)),
+                numericInput("sol_edad", "Edad (años)", 35, min = 1),
+                selectInput("sol_genero", "Género (según el dataset)",
+                            c("Femenino" = "female", "Masculino" = "male")),
+                selectInput("sol_educacion", "Nivel educativo",
+                            c("Secundaria" = "High School", "Grado asociado" = "Associate",
+                              "Licenciatura" = "Bachelor", "Maestría" = "Master",
+                              "Doctorado" = "Doctorate"), selected = "Bachelor"),
+                numericInput("sol_ingreso", "Ingresos anuales", 70000, min = 0, step = 0.01),
+                numericInput("sol_experiencia", "Experiencia laboral (años)", 10, min = 0),
+                selectInput("sol_vivienda", "Situación de vivienda",
+                            c("Alquiler" = "RENT", "Propia" = "OWN",
+                              "Hipoteca" = "MORTGAGE", "Otra" = "OTHER"))
+              ),
+              tags$h3(class = "h6", "Préstamo e historial crediticio"),
+              layout_columns(
+                col_widths = breakpoints(xs = c(12, 12, 12), md = c(4, 4, 4)),
+                numericInput("sol_monto", "Monto solicitado", 10000, min = 0, step = 0.01),
+                selectInput("sol_finalidad", "Finalidad",
+                            c("Personal" = "PERSONAL", "Educación" = "EDUCATION",
+                              "Salud" = "MEDICAL", "Mejora de vivienda" = "HOMEIMPROVEMENT",
+                              "Negocio" = "VENTURE", "Consolidación de deuda" = "DEBTCONSOLIDATION")),
+                numericInput("sol_tasa", "Tasa de interés (%)", 12, min = 0, step = 0.01),
+                numericInput("sol_historial", "Antigüedad del historial (años)", 8, min = 0),
+                numericInput("sol_puntaje", "Puntaje crediticio", 650, min = 0),
+                selectInput("sol_antecedente", "Antecedente registrado (Previous Loan)",
+                            c("No" = "No", "Sí" = "Yes"))
+              ),
+              actionButton("predecir", "Predecir", class = "btn-primary")
+            )
+          ),
+          card(
+            class = "loan-panel",
+            card_header(tags$h2("Resultado de la simulación")),
+            card_body(
+              uiOutput("prediccion_individual", role = "status"),
+              tags$p(class = "text-body-secondary mb-0",
+                     "Demostración educativa de decisiones históricas. El resultado no es una decisión crediticia ni mide el riesgo de impago.")
+            )
+          )
+        )
+      )
     )
   )
 )
@@ -171,7 +240,90 @@ server <- function(input,output,session){
     )
   })
 
+  bootstrap_especificidad <- reactive({
+    matriz <- matriz_confusion()
+    n_rechazos <- sum(matriz["0", ])
+    if (n_rechazos == 0) {
+      return(NULL)
+    }
+
+    especificidad <- matriz["0", "0"] / n_rechazos
+    # Al remuestrear aciertos (1) y errores (0), su suma sigue una binomial.
+    replicas <- qbinom(sorteos_bootstrap, size = n_rechazos, prob = especificidad) / n_rechazos
+    list(
+      estimacion = especificidad,
+      replicas = replicas,
+      intervalo = quantile(replicas, c(0.025, 0.975), names = FALSE),
+      n_rechazos = n_rechazos
+    )
+  })
+
   formato_porcentaje <- scales::label_percent(accuracy = 0.01, decimal.mark = ",")
+
+  solicitud <- reactive({
+    list(
+      Age = input$sol_edad,
+      Gender = input$sol_genero,
+      Education = input$sol_educacion,
+      `Person Income` = input$sol_ingreso,
+      `Employee Experience` = input$sol_experiencia,
+      `Home Onwership` = input$sol_vivienda,
+      `Loan Amount` = input$sol_monto,
+      `Loan Intent` = input$sol_finalidad,
+      `Loan interest Rate` = input$sol_tasa,
+      `Credit History` = input$sol_historial,
+      `Credit Score` = input$sol_puntaje,
+      `Previous Loan` = input$sol_antecedente
+    )
+  })
+
+  solicitud_enviada <- eventReactive(input$predecir, solicitud())
+
+  probabilidad_individual <- reactive({
+    campos <- solicitud_enviada()
+    positivos <- campos[c("Age", "Person Income", "Loan Amount")]
+    no_negativos <- campos[c("Employee Experience", "Loan interest Rate", "Credit History", "Credit Score")]
+    es_numero <- function(valor) is.numeric(valor) && length(valor) == 1L && is.finite(valor)
+    validate(
+      need(all(vapply(campos, function(valor) length(valor) == 1L, logical(1))),
+           "Completá todos los campos."),
+      need(all(vapply(positivos, function(valor) es_numero(valor) && valor > 0, logical(1))),
+           "La edad, los ingresos y el monto deben ser números mayores que cero."),
+      need(all(vapply(no_negativos, function(valor) es_numero(valor) && valor >= 0, logical(1))),
+           "La experiencia, la tasa, la antigüedad y el puntaje deben ser números no negativos.")
+    )
+
+    caso <- as.data.frame(campos, check.names = FALSE)
+    caso$`Loan percentage` <- round(caso$`Loan Amount` / caso$`Person Income`, 2)
+    caso$log_amt <- log1p(caso$`Person Income`)
+    probabilidad <- tryCatch(model$model$predict_proba(caso)[1, 2], error = function(e) NA_real_)
+    validate(need(is.finite(probabilidad), "No se pudo calcular el resultado. Revisá los valores ingresados."))
+    probabilidad
+  })
+
+  output$prediccion_individual <- renderUI({
+    if (is.null(input$predecir) || input$predecir == 0) {
+      return(tags$p("Pulsá «Predecir» para simular la solicitud."))
+    }
+
+    if (!identical(solicitud_enviada(), solicitud())) {
+      return(tags$p("Cambiaste los datos. Pulsá «Predecir» para actualizar el resultado."))
+    }
+
+    probabilidad <- probabilidad_individual()
+    umbral <- model$threshold
+    aprobada <- probabilidad > umbral
+    tagList(
+      value_box(
+        title = "Clase predicha",
+        value = if (aprobada) "Aprobación" else "Rechazo",
+        theme = if (aprobada) "success" else "secondary",
+        tags$div("Probabilidad de aprobación estimada por el árbol: ",
+                 formato_porcentaje(probabilidad))
+      ),
+      tags$p(class = "mt-3", "Umbral fijo de validación: ", formato_porcentaje(umbral), ".")
+    )
+  })
 
   output$recall <- renderUI({
     matriz <- matriz_confusion()
@@ -191,15 +343,30 @@ server <- function(input,output,session){
   })
 
   output$spec <- renderUI({
-    matriz <- matriz_confusion()
-    especificidad <- matriz["0", "0"] / sum(matriz["0", ])
-    
+    bootstrap <- bootstrap_especificidad()
     value_box(
       title = "Especificidad · Rechazos correctos",
-      value = if (is.nan(especificidad)) "Sin datos" else formato_porcentaje(especificidad),
-      theme = 'primary'
+      value = if (is.null(bootstrap)) "Sin datos" else formato_porcentaje(bootstrap$estimacion),
+      if (!is.null(bootstrap)) {
+        tags$div("IC bootstrap del 95 %: ", paste(formato_porcentaje(bootstrap$intervalo), collapse = " – "))
+      },
+      theme = "primary"
     )
   })
+
+  output$bootstrap_especificidad <- renderPlot({
+    bootstrap <- bootstrap_especificidad()
+    validate(need(!is.null(bootstrap), "No hay rechazos observados en el conjunto de prueba."))
+    ancho <- max(1 / bootstrap$n_rechazos, diff(range(bootstrap$replicas)) / 25)
+
+    ggplot(data.frame(especificidad = bootstrap$replicas), aes(x = especificidad)) +
+      geom_histogram(binwidth = ancho, fill = "#087e74") +
+      geom_vline(xintercept = bootstrap$intervalo, linetype = "dashed", colour = "#334f68") +
+      scale_x_continuous(labels = formato_porcentaje) +
+      labs(x = "Especificidad", y = "Remuestras",
+           subtitle = paste(format(n_remuestras, big.mark = ".", decimal.mark = ","), "remuestras")) +
+      theme_minimal(base_size = 13)
+  }, alt = "Distribución bootstrap de la especificidad. Las líneas punteadas delimitan el intervalo del 95 %.")
 
   output$confussion_m <- renderUI({
     matriz <- matriz_confusion()

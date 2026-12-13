@@ -2,7 +2,7 @@
 
 ## Objetivo
 
-Comparar modelos de clasificación para predecir la decisión de aprobación de un préstamo. Se reservará un conjunto de prueba para la evaluación final y se utilizará un conjunto de validación para comparar modelos y explorar umbrales de decisión.
+El objetivo es comparar modelos de clasificación para predecir si se aprueba una solicitud de préstamo. El conjunto de validación se utiliza para comparar los modelos y explorar umbrales de decisión. El conjunto de prueba se reserva para la evaluación final.
 
 ```{python}
 import numpy as np
@@ -37,7 +37,7 @@ df = pl.read_csv('data/silver/clean_loan.csv')
 
 ## División de los datos
 
-Se realiza una división estratificada en tres conjuntos: **64 % para entrenamiento**, **16 % para validación** y **20 % para la evaluación final**. La estratificación ayuda a mantener proporciones similares de las clases en cada conjunto.
+Los datos se dividen en tres conjuntos: **64 % para entrenamiento**, **16 % para validación** y **20 % para prueba**. La división estratificada mantiene proporciones similares de las clases en los tres conjuntos.
 
 ```{python}
 X_train,X_test,y_train,y_test = train_test_split((df . drop('Loan Status')),df['Loan Status'],test_size = 0.2,stratify=df['Loan Status'],random_state = 2)
@@ -49,14 +49,13 @@ X_train,X_val,y_train,y_val = train_test_split(X_train,y_train,test_size = 0.2,s
 
 ## Preprocesamiento
 
-Las variables numéricas se estandarizan y las categóricas se convierten mediante *one-hot encoding*. Estas transformaciones se incorporan después a los pipelines para ajustarlas dentro de cada partición de entrenamiento de la validación cruzada.
+Las variables numéricas se estandarizan y se aplica codificación *one-hot* a las variables categóricas seleccionadas. Estas transformaciones se incorporan a los *pipelines* para ajustarlas en la partición de entrenamiento de cada iteración de la validación cruzada.
 
 ```{python}
-## Tal vez education pueda ser one hot encoder
+# Se contempla la codificación one-hot para Education.
 dummy = ['Gender','Education','Home Onwership','Loan Intent']
 scaler = ['Age','Person Income','Loan Amount','Loan interest Rate','Loan percentage','Credit Score','Employee Experience','Credit History','Interest Burden']
-# Ojo: "Interest Burden" se crea en create_features; si quieres usarla,
-# agrégala a `scaler` (es numérica).
+# create_features genera Interest Burden, una variable numérica incluida en scaler.
 label = ['Previous Loan']
 
 
@@ -82,7 +81,7 @@ model_result = pd.DataFrame()
 
 ## Modelo 1: regresión logística
 
-Se ajusta una regresión logística y se selecciona el parámetro de regularización `C` mediante validación cruzada, usando ROC AUC como criterio.
+Se ajusta una regresión logística y se selecciona el parámetro de regularización `C` mediante validación cruzada, con el área bajo la curva ROC (ROC AUC) como criterio.
 
 ```{python}
 pipeline_lr = make_pipeline(
@@ -119,7 +118,7 @@ best_model_lr = gv_lr.best_estimator_
 ```
 
 ```{python}
-y_pred_lr = best_model_lr.predict(X_val)  # umbral 0.5
+y_pred_lr = best_model_lr.predict(X_val)  # Umbral predeterminado: 0,5.
 y_proba_lr = best_model_lr.predict_proba(X_val)[:, 1]
 ```
 
@@ -128,18 +127,18 @@ y_proba_lr = best_model_lr.predict_proba(X_val)[:, 1]
 Según la interpretación utilizada en este análisis, la clase **0** representa una solicitud rechazada y la clase **1**, una aprobada.
 
 | Resultado | Interpretación |
-|------------------------------------|------------------------------------|
+| --- | --- |
 | Verdadero positivo (TP) | Se predice una aprobación y el registro indica aprobación. |
 | Falso positivo (FP) | Se predice una aprobación y el registro indica rechazo. |
 | Verdadero negativo (TN) | Se predice un rechazo y el registro indica rechazo. |
 | Falso negativo (FN) | Se predice un rechazo y el registro indica aprobación. |
 
-El objetivo planteado es reducir los falsos positivos, medidos mediante la **especificidad**: la proporción de rechazos registrados que el modelo identifica correctamente. Como rechazar todas las solicitudes maximizaría esta métrica sin resultar útil, también se exige un mínimo de **recall** para la clase positiva.
+El objetivo es reducir los falsos positivos. Para evaluarlos se usa la **especificidad**, es decir, la proporción de rechazos registrados que el modelo identifica correctamente. Como rechazar todas las solicitudes maximizaría esta métrica sin producir un modelo útil, se exige también un mínimo de ***recall*** para la clase positiva: la proporción de aprobaciones registradas que el modelo identifica correctamente.
 
-> **Limitación:** el objetivo observado es la decisión de aprobación, no el incumplimiento posterior. Por ello, un falso positivo no demuestra que el solicitante hubiera dejado de pagar. Conviene verificar además el significado de las etiquetas en la documentación del dataset.
+> **Limitación:** la variable objetivo registra la decisión de aprobación. Por ello, un falso positivo no permite saber si el solicitante habría incumplido el pago. Conviene verificar el significado de las etiquetas en la documentación del conjunto de datos.
 
-> ### Vemos las metricas con el umbral por defecto
->
+### Métricas con el umbral predeterminado
+
 > ```{python}
 > print(classification_report(y_val, y_pred_lr))
 > ```
@@ -156,13 +155,11 @@ plt.title('Regression Lineal Umbral 0,5')
 plt.show()
 ```
 
-### El recall y la especificidad dieron 0,74 y 0,94 respectivamente,
+Con el umbral predeterminado, se reportan un *recall* de 0,74 y una especificidad de 0,94. También se reporta que el modelo rechaza el 20 % de las solicitudes históricamente aprobadas y aprueba el 9 % de las históricamente rechazadas. Estos porcentajes no coinciden con las métricas indicadas.
 
-Esto es del total de los que se aceptan historicamente el modelo recahza al 20%, y del los historicamente rechazados, el modelo solo acepta al 9 %
+### Evaluación y ajuste del umbral
 
-Veamos si podemos mejorarlo con el umbral a travez de la curva ROC AUC
-
-### Graficamos ROC AUC , para ver si podemos mejorar el umbral
+La curva ROC muestra cómo cambian el *recall* y la tasa de falsos positivos al variar el umbral. Para elegirlo, se examinan conjuntamente el *recall* y la especificidad en el conjunto de validación.
 
 ```{python}
 
@@ -176,10 +173,6 @@ plt.plot([0, 1], [0, 1], linestyle="--", color="gray")
 plt.grid(alpha=0.3)
 plt.show()
 ```
-
-### Evaluación y ajuste del umbral
-
-La curva ROC resume el comportamiento del modelo a distintos umbrales. Para elegir un punto de operación, se examinan conjuntamente el recall y la especificidad sobre el conjunto de validación.
 
 ```{python}
 fpr, tpr, thresholds = roc_curve(
@@ -204,19 +197,19 @@ best_tresh_score_linear = (
     .head(1)
 )
 
-# Extraer el umbral
+# Extraer el umbral seleccionado en validación.
 umbral_lr = best_tresh_score_linear['threshold'].iloc[0]
 
-# Predicciones sobre entrenamiento
+# Predecir en el conjunto de entrenamiento con el umbral seleccionado.
 y_proba_train_lr = best_model_lr.predict_proba(X_train)[:, 1]
 y_pred_train_lr = (y_proba_train_lr >= umbral_lr).astype(int)
 
-# Matriz de confusión
+# Obtener los conteos de la matriz de confusión.
 tn, fp, fn, tp = confusion_matrix(
     y_train, y_pred_train_lr
 ).ravel()
 
-# Guardar métricas
+# Registrar el recall y la especificidad en entrenamiento.
 best_tresh_score_linear['recall_train'] = tp / (tp + fn)
 best_tresh_score_linear['specificity_train'] = tn / (tn + fp)
 
@@ -224,11 +217,9 @@ best_tresh_score_linear
 
 ```
 
-### Con el umbral de 0,4 aprox, encontramos un recall de 0,8 y una especicidad de 0.91, lo cual indica una mejora respecto al umbral anterior, y en cuanto a la diferencia entre metricas de train y val encontramos
+Con un umbral cercano a 0,4, el *recall* sube a 0,80 y la especificidad queda en 0,91. Las diferencias entre entrenamiento y validación son de aproximadamente 2,6 % en *recall* y 0,4 % en especificidad, lo que sugiere que el sobreajuste es limitado.
 
-recall = 2.6% especificcidad = 0.4% aproximadamente lo cual no indica quie haya muicho overfiting
-
-### Volvemos a calcular las metricas
+### Métricas con el umbral seleccionado
 
 ```{python}
 y_proba_lr = best_model_lr.predict_proba(X_val)[:, 1]
@@ -248,15 +239,11 @@ plt.title(f'Regression Lineal Umbral {umbral_lr}')
 plt.show()
 ```
 
-### Conclusión del ajuste del umbral de clasificación
+### Interpretación de los resultados
 
-Con el umbral de clasificación seleccionado (`umbral_lr`), se registraron los siguientes resultados en validación:
+Para el umbral seleccionado (`umbral_lr`), el resumen de validación reporta un **recall del 80 %** y una **especificidad del 92 %**. La interpretación por cada 100 solicitudes indica aproximadamente 81 aprobaciones correctas entre las aprobaciones registradas y 91 rechazos correctos entre los rechazos registrados. Estas cifras no coinciden exactamente con los porcentajes del resumen.
 
-- **Recall (80 %):** de cada 100 solicitudes registradas como aprobadas, el modelo predice correctamente la aprobación de aproximadamente 81.
-
-- **Especificidad (92 %):** de cada 100 solicitudes registradas como rechazadas, el modelo predice correctamente el rechazo de aproximadamente 91.
-
-Estos valores describen la reproducción de las decisiones observadas, no el riesgo real de impago. El umbral se eligió maximizando la especificidad entre los puntos con recall superior al 80 %.
+Estas métricas describen en qué medida el modelo reproduce las decisiones observadas. El umbral se eligió maximizando la especificidad entre las opciones con un *recall* superior al 80 %.
 
 La matriz de confusión anterior y la tabla `best_tresh_score_linear` resumen los aciertos y errores en validación.
 
@@ -293,12 +280,12 @@ best_model_dt = gv_dt.best_estimator_
 ```
 
 ```{python}
-y_pred_dt = best_model_dt.predict(X_val)  # umbral 0.5
+y_pred_dt = best_model_dt.predict(X_val)  # Umbral predeterminado: 0,5.
 y_proba_dt = best_model_dt.predict_proba(X_val)[:, 1]
 ```
 
-> ### Vemos las metricas con el umbral por defecto
->
+### Métricas con el umbral predeterminado
+
 > ```{python}
 > print(classification_report(y_val, y_pred_dt))
 > ```
@@ -314,9 +301,9 @@ plt.title('Arbol de Descision Umbral 0,5')
 plt.show()
 ```
 
-### Con un 0.96 de especificidad y un 0,76 de recall las metricas dieron un poco mejor sus valores que para la regression, aun asi veamos el umbral
+Con el umbral predeterminado, el árbol de decisión obtiene una especificidad de 0,96 y un *recall* de 0,76. Ambas métricas superan ligeramente las de la regresión logística.
 
-### Graficamos ROC AUC , para ver si podemos mejorar el umbral
+### Evaluación y ajuste del umbral
 
 ```{python}
 RocCurveDisplay.from_predictions(
@@ -354,30 +341,30 @@ best_tresh_score_tree = (
     .head(1)
 )
 
-# Extraer el umbral
+# Extraer el umbral seleccionado en validación.
 umbral_dt = best_tresh_score_tree['threshold'].iloc[0]
 
-# Predicciones sobre entrenamiento
+# Predecir en el conjunto de entrenamiento con el umbral seleccionado.
 y_proba_train_dt = best_model_dt.predict_proba(X_train)[:, 1]
 y_pred_train_dt = (y_proba_train_dt >= umbral_dt).astype(int)
 
-# Matriz de confusión
+# Obtener los conteos de la matriz de confusión.
 tn, fp, fn, tp = confusion_matrix(
     y_train, y_pred_train_dt
 ).ravel()
 
-# Guardar métricas
+# Registrar el recall y la especificidad en entrenamiento.
 best_tresh_score_tree['recall_train'] = tp / (tp + fn)
 best_tresh_score_tree['specificity_train'] = tn / (tn + fp)
 
 best_tresh_score_tree
 ```
 
-### Vemops que la especificidad bajo de 97 a 94 pero auntamos casi 10 puntos el recall teniendo
+Con el umbral ajustado, el árbol alcanza un *recall* de 0,80 y una especificidad de 0,94. La comparación del ajuste indica que el *recall* aumentó casi 10 puntos y que la especificidad bajó del 97 % al 94 %. Estas variaciones no coinciden con los valores indicados para el umbral predeterminado.
 
-recall = .80 , especificidad = .94 con una diferencia con train de recall = 2.9% y especificidad = 0.1% dando practicamente nada de overfitting.
+Las diferencias entre entrenamiento y validación son del 2,9 % en *recall* y del 0,1 % en especificidad, lo que sugiere un sobreajuste mínimo.
 
-### Volvemos a calcular las metricas
+### Métricas con el umbral seleccionado
 
 ```{python}
 y_proba_dt = best_model_dt.predict_proba(X_val)[:, 1]
@@ -399,7 +386,7 @@ plt.show()
 
 ## Modelo 3: random forest
 
-Se evalúa un ensamble de árboles variando la profundidad, el criterio de partición y el número de estimadores. Esta búsqueda usa ROC AUC, igual que la regresión logística, para que los modelos sean comparables.
+Se evalúa un conjunto de árboles variando la profundidad, el criterio de partición y el número de estimadores. Al igual que en la regresión logística, se usa ROC AUC como criterio de comparación.
 
 ```{python}
 pipeline_rf = make_pipeline(
@@ -428,12 +415,12 @@ gv_rf.fit(X_train, y_train)
 
 ```{python}
 best_model_rf = gv_rf.best_estimator_
-y_pred_rf = best_model_rf.predict(X_val)  # umbral 0.5
+y_pred_rf = best_model_rf.predict(X_val)  # Umbral predeterminado: 0,5.
 y_proba_rf = best_model_rf.predict_proba(X_val)[:, 1]
 ```
 
-> ### Vemos las metricas con el umbral por defecto
->
+### Métricas con el umbral predeterminado
+
 > ```{python}
 > print(classification_report(y_val, y_pred_rf))
 > ```
@@ -450,7 +437,9 @@ plt.title('Ra dom Forest Umbral 0,5')
 plt.show()
 ```
 
-### El modelo obtuvo 0.97 de especificidad y 0.75 de recall, por lo tanto no se alncazaria el recall esperado al menos en este umbral.
+Con el umbral predeterminado, el modelo obtiene una especificidad de 0,97 y un *recall* de 0,75, por debajo del mínimo esperado.
+
+### Evaluación y ajuste del umbral
 
 ```{python}
 RocCurveDisplay.from_predictions(
@@ -488,19 +477,19 @@ best_tresh_score_forest = (
     .head(1)
 )
 
-# Extraer el umbral
+# Extraer el umbral seleccionado en validación.
 umbral_rf = best_tresh_score_forest['threshold'].iloc[0]
 
-# Predicciones sobre entrenamiento
+# Predecir en el conjunto de entrenamiento con el umbral seleccionado.
 y_proba_train_rf = best_model_rf.predict_proba(X_train)[:, 1]
 y_pred_train_rf = (y_proba_train_rf >= umbral_rf).astype(int)
 
-# Matriz de confusión
+# Obtener los conteos de la matriz de confusión.
 tn, fp, fn, tp = confusion_matrix(
     y_train, y_pred_train_rf
 ).ravel()
 
-# Guardar métricas
+# Registrar el recall y la especificidad en entrenamiento.
 best_tresh_score_forest['recall_train'] = tp / (tp + fn)
 best_tresh_score_forest['specificity_train'] = tn / (tn + fp)
 
@@ -511,11 +500,9 @@ umbral_rf
 best_tresh_score_forest
 ```
 
-### Selección del umbral
+Con un umbral de 0,42, el modelo alcanza el *recall* mínimo esperado y una especificidad de 0,96. Frente a los resultados de entrenamiento, estas métricas disminuyen 20 y 4 puntos porcentuales, respectivamente, lo que sugiere un sobreajuste considerable.
 
-Vemos que un umbral de 0.42 alcanzamos el minimo recall esperado y una especificidad de 0.96, sin embargo estos tiene 20% y 4% de diferencia respecto a train dadonos un overfitting algo alto.
-
-### Volvemos a calcular las metricas
+### Métricas con el umbral seleccionado
 
 ```{python}
 y_proba_rf = best_model_rf.predict_proba(X_val)[:, 1]
@@ -534,7 +521,7 @@ plt.title(f'Random FOrest Umbral {umbral_rf}')
 plt.show()
 ```
 
-### Comparación preliminar
+## Comparación y selección del modelo
 
 ```{python}
 best_tresh_score_final = pd.concat(
@@ -548,27 +535,23 @@ best_tresh_score_final = pd.concat(
 best_tresh_score_final
 ```
 
-En validación, el random forest reduce los falsos positivos frente a la regresión logística con un recall similar. Las métricas exactas de ambos modelos están en `best_tresh_score_final`.
+En validación, el *random forest* produce menos falsos positivos que la regresión logística con un *recall* similar. La tabla `best_tresh_score_final` reúne las métricas de los tres modelos.
 
-Ahora si bien todos los modelos alcanzaaron el minimo esperado, y algunos tuvieron un rendimiento mayor a otros, nos quedaremos con el que minimice la diferencia entre train y validacion, para evitar elegir un modelo que haya memorizado los datos.
+Todos los modelos alcanzaron el *recall* mínimo esperado. Para reducir el riesgo de elegir un modelo que haya memorizado los datos, se priorizó el que mostró la menor diferencia entre entrenamiento y validación: el árbol de decisión.
 
-El candidato ideal para esto seria el Arbol de Descision. alcanzando :
+| Métrica del árbol de decisión | Entrenamiento | Validación |
+| --- | ---: | ---: |
+| *Recall* | 0,83 | 0,80 |
+| Especificidad | 0,94 | 0,94 |
 
-recall_train : 0.83 recall_val : 0.80, especificidad_train : 0.94 especificidad_val:0.94.
+- **Recall (80,1 %):** de cada 100 solicitudes históricamente aprobadas, el árbol clasifica aproximadamente 80 como aprobadas y 20 como rechazadas.
+- **Especificidad (94 %):** de cada 100 solicitudes históricamente rechazadas, el árbol clasifica aproximadamente 94 como rechazadas y 6 como aprobadas.
 
-**Recall (80,1 %):** de cada 100 solicitudes históricamente aprobadas, el árbol clasifica aproximadamente 80 como aprobadas y 20 como rechazadas.
+Con sus umbrales seleccionados, tanto el árbol como el *random forest* identificaron alrededor del 80 % de las aprobaciones históricas en validación. El *random forest* alcanzó una especificidad del 96 % en validación y un 100 % en ambas métricas en entrenamiento. Su caída entre ambos conjuntos fue de 20 puntos porcentuales en *recall* y de 4 puntos en especificidad. En el árbol, la caída del *recall* fue de 2,9 puntos. Se eligió el árbol por esa menor diferencia, aunque en validación clasifica más rechazos históricos como aprobaciones.
 
-**Especificidad (94 %):** de cada 100 solicitudes históricamente rechazadas, el árbol clasifica aproximadamente 94 como rechazadas y 6 como aprobadas.
+### Evaluación en el conjunto de prueba
 
-### Se hara un analisis de sensibilidad elimando la columna previous loan debido a sospechas de fuga de datos, por el desconocimiento del originen de la variable.
-
-### Eleccion de modelo
-
-Una vez fijados el modelo y el umbral, se evalúan en el conjunto de prueba reservado.
-
-### En validación, el random forest alcanzó una especificidad del 96 % y un recall cercano al 80 %. En entrenamiento, ambas métricas fueron del 100 %. La caída fue mayor en recall (20 puntos porcentuales) que en especificidad (4 puntos). Elegí el árbol de decisión porque también cumplió el requisito de recall y mostró una brecha menor entre entrenamiento y validación, aunque a costa de una menor especificidad en validación.
-
-### Con los umbrales seleccionados, ambos modelos identificaron aproximadamente el 80 % de las aprobaciones históricas en validación. El random forest consiguió mayor especificidad, pero su recall cayó unos 20 puntos porcentuales respecto del entrenamiento, frente a 2,9 puntos en el árbol. Elegí el árbol porque en este ejercicio prioricé esa menor brecha, aun a costa de clasificar más rechazos históricos como aprobaciones.
+Una vez fijados el modelo y el umbral, se evalúa su rendimiento en el conjunto de prueba reservado.
 
 ```{python}
 y_proba_test_dt = best_model_dt.predict_proba(X_test)[:, 1]
@@ -583,13 +566,15 @@ print("Recall clase 1:", tp / (tp + fn))
 print("Especificidad:", tn / (tn + fp))
 ```
 
-Las métricas en test se muestran arriba; conviene compararlas con las de validación para evaluar la generalización.
+Las métricas del conjunto de prueba pueden compararse con las de validación para evaluar la capacidad de generalización del modelo.
 
-Segun la informacion del dataset los significados de las variables son los usados aca <https://github.com/Muhammad-Musharraf/Loan-Approved-Prediction-ML-Project>, sin embargo debido algunos detalles vistos en el analisis es buena practica mencionar la decision, ademas no se tiene muy en claro el origin de Loan Interest Rate, como para saber si podria ser una variable conocida luego de saber el dato de Loan Status.
+## Interpretación de las variables
 
-A continuacion se intentara continuara la interpretabilidad de las variables
+Las variables se interpretan según la [documentación del conjunto de datos](https://github.com/Muhammad-Musharraf/Loan-Approved-Prediction-ML-Project). El análisis deja dudas sobre el origen de algunas variables. En particular, no está claro si `Loan interest Rate` se conoce antes de la decisión registrada en `Loan Status` o si solo se conoce después.
 
-Tecnica de permutacion, permutaremos los valores de distintas columnas, y asi vemos cuanto empeora o no el modelo en funcion de que variable se permute
+### Importancia por permutación
+
+Para estimar la importancia de cada variable, se mezclan sus valores y se mide cuánto disminuye el rendimiento del modelo.
 
 ```{python}
 res = permutation_importance(
@@ -632,7 +617,11 @@ plt.tight_layout()
 plt.show()
 ```
 
-En validación, Previous Loan fue la variable con mayor importancia por permutación: al mezclar sus valores, el ROC AUC disminuyó aproximadamente 0,27 puntos en promedio. Le siguieron Loan interest Rate y Loan percentage, con disminuciones cercanas a 0,03 puntos. Esto indica que el modelo depende especialmente de Previous Loan para distinguir las clases, aunque no demuestra una relación causal ni indica por sí solo la dirección del efecto.
+En validación, `Previous Loan` fue la variable con mayor importancia por permutación: al mezclar sus valores, el ROC AUC disminuyó aproximadamente 0,27 puntos en promedio. Le siguieron `Loan interest Rate` y `Loan percentage`, con disminuciones cercanas a 0,03 puntos. El modelo depende especialmente de `Previous Loan` para distinguir las clases. Por sí sola, esta técnica no establece una relación causal ni indica la dirección del efecto.
+
+## Análisis de sensibilidad sin `Previous Loan`
+
+Se vuelve a entrenar el árbol de decisión sin `Previous Loan` para explorar una posible fuga de datos, ya que no se conoce el origen de esa variable.
 
 ```{python}
 feature_engineering = FunctionTransformer(create_features)
@@ -704,13 +693,13 @@ results_dt_sin_previous_loan.query("recall > 0.8").sort_values(
 ).head(15)
 ```
 
-### Eliminando la columna vemos 0.97 de especificidad y 0.64 de recall, indicandonos que si bien el rendimiento a bajado(pudiendo ver esto tambien en la curva ROC AUC donde vemos que para aumentar el recall hay que aumentar la TFP mas que en los demas) los resultados no fueron tan pesimista como si lo fueran si esa variable fuera una predictora unica. Ademas haciendo un analisis del umbral, como se predijo de la curva ROC AUC, para un recall elebaddo (0.8) no se logra obtener una especificidad de mas 0.83.
+Sin `Previous Loan`, el árbol obtiene una especificidad de 0,97 y un *recall* de 0,64. La curva ROC muestra que, para aumentar el *recall*, la tasa de falsos positivos debe subir más que en los otros modelos. Pese a la caída del rendimiento, el árbol sigue obteniendo información de otras variables. Al ajustar el umbral para un *recall* cercano a 0,80, la especificidad no supera 0,83.
 
-### Como no se tiene informacion del origen de esta variable ( Si se conoce antes o despues de saber el resultado de Loan Status) y este trabajo tiene fines ilustrativos, se decidira seguir con ella para la realizacion del modelo final.
+No se sabe si `Previous Loan` está disponible antes o después de conocer `Loan Status`. Dado el carácter ilustrativo del trabajo, se conserva en el modelo final.
 
-### Despliegue del modelo:
+## Despliegue del modelo
 
-Para poder desplegar el modelo para usarlo en una app para hacer predicciones, vamoss a exportar el modelo y los datos de test, (ya que no fueron usados para entrenar el modelo nio para ajustarlo)
+Para usar el modelo en una aplicación de predicción, se exportan el modelo con su umbral y los datos del conjunto de prueba. Ese conjunto no se utilizó para entrenar el modelo ni para ajustar el umbral.
 
 ```{python}
 modelo_final = best_model_dt
@@ -741,9 +730,9 @@ y_pred = (y_proba_pred > model.get('threshold')).astype(int)
 ```
 
 ```{python}
-##Del total de negativos y_test == 0 cuantos mi modelo acepto y cuantos no
-## len(especificidad_aciertos[especificidad_aciertos == True]) / len(especificidad_aciertos) especificidad
-## lo que es lo mismo que el promedio ya que calcula True  = 1 (TN) y False = 0 (FP)
+# Entre los rechazos observados (y_test == 0), True indica un rechazo correcto
+# (verdadero negativo) y False, una aprobación incorrecta (falso positivo).
+# El promedio de estos valores booleanos equivale a la especificidad.
 especificidad_aciertos = y_pred[y_test == 0] == 0
 print(f'Especificidad {especificidad_aciertos.mean()}')
 ```
@@ -752,4 +741,18 @@ print(f'Especificidad {especificidad_aciertos.mean()}')
 print(f' Tenemos un total de {len(especificidad_aciertos)} rechazos')
 ```
 
-Para hacer bootrap vamos a tomar n muestras de 6999 valores con remplazo, para calcular los promedio(especificidad ) de cada muestra, asi haremos una distribucion y podremos proponer un intervalo de confianza a nuestra especificidad.
+## Estimación de la especificidad mediante *bootstrap*
+
+Se generan 2.000 muestras con reemplazo, cada una con 6.999 observaciones. El promedio de cada muestra estima la especificidad. La distribución de esos promedios permite plantear un intervalo de confianza para esta métrica.
+
+```{python}
+regen = np.random.default_rng(seed = 1)
+n_muestras = 2000
+muestras = regen.choice(especificidad_aciertos,size = (n_muestras,len(especificidad_aciertos)))
+
+```
+
+```{python}
+medias = muestras.mean(axis = 1)
+plt.hist(medias)
+```

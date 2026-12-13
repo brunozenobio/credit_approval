@@ -95,4 +95,4 @@ quarto render modelado.qmd
 
 El primer documento genera `data/silver/clean_loan.csv`. El segundo vuelve a entrenar los modelos y escribe `modelo.joblib` y `data/gold/test_data.csv`; la búsqueda del random forest es la parte más costosa. Para consultar el código y los resultados resumidos aquí no es necesario reentrenar.
 
-**Estado de la app:** [`despliegue.R`](despliegue.R) es un prototipo local que carga el modelo y los datos de prueba. La interacción con el umbral y la pestaña de predicciones individuales siguen en desarrollo; la ruta del entorno Python en `use_virtualenv()` es local.
+**Estado de la app:** [`despliegue.R`](despliegue.R) es un prototipo local con un umbral interactivo para evaluar el modelo y un formulario para simular solicitudes con el umbral fijo de validación. La ruta del entorno Python en `use_virtualenv()` es local.

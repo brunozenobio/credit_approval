@@ -1,6 +1,8 @@
-## Preparación y exploración de los datos
+# Preparación y exploración de los datos
 
-Se utilizarán dos conjuntos de datos: información de las personas solicitantes y registros mensuales de su historial de crédito. Ambos se relacionan mediante la columna `ID`.
+Se utilizan dos conjuntos de datos: uno con información de las personas solicitantes y otro con registros mensuales de su historial crediticio. Ambos se relacionan mediante la columna `ID`.
+
+## Carga y revisión inicial
 
 ```{python}
 import polars as pl
@@ -46,13 +48,17 @@ En la información de las personas solicitantes, `OCCUPATION_TYPE` es la única 
 credit_record.schema
 ```
 
-Se conviertira `Previous Loan` a entero luego con Onehote, ya que representa una cantidad de personas.
+Se prevé convertir `Previous Loan` a un entero mediante codificación *one-hot*, ya que representa una cantidad de personas.
+
+## Descripción de las variables
+
+### Variables numéricas
 
 #### Discretas
 
 - **Age:** edad del solicitante expresada en años.
 
-- **Employee Experience:** cantidad de años de experiencia laboral del solicitante.
+- **Employee Experience:** años de experiencia laboral del solicitante.
 
 - **Credit History:** antigüedad del historial crediticio del solicitante, expresada presumiblemente en años.
 
@@ -66,7 +72,7 @@ Se conviertira `Previous Loan` a entero luego con Onehote, ya que representa una
 
 - **Loan interest Rate:** tasa de interés asociada al préstamo.
 
-- **Loan percentage:** proporción que representa el monto del préstamo respecto a los ingresos del solicitante.
+- **Loan percentage:** proporción de los ingresos del solicitante que representa el monto del préstamo.
 
 ### Variables categóricas
 
@@ -76,15 +82,15 @@ Se conviertira `Previous Loan` a entero luego con Onehote, ya que representa una
 
 - **Home Onwership:** situación habitacional del solicitante, como vivienda propia, alquilada o hipotecada.
 
-- **Loan Intent:** finalidad para la cual se solicita el préstamo, como educación, salud, inversión personal o consolidación de deudas.
+- **Loan Intent:** finalidad del préstamo, como educación, salud, inversión personal o consolidación de deudas.
 
 - **Previous Loan:** indicador relacionado con los antecedentes crediticios del solicitante. Se debe verificar si representa préstamos anteriores o incumplimientos previos.
 
 #### Ordinales
 
-- **Education:** nivel educativo alcanzado por el solicitante. Presenta un orden jerárquico natural entre sus categorías.
+- **Education:** nivel educativo alcanzado por el solicitante, con categorías que siguen un orden natural.
 
-### Variable objetivo (Target)
+### Variable objetivo
 
 - **Loan Status:** variable categórica binaria que indica el resultado de la solicitud de préstamo.
 
@@ -113,7 +119,9 @@ credit_record = (
 )
 ```
 
-### Vamos a hacer un analisi univariado considerando la distincion por target
+## Análisis univariado por estado de aprobación
+
+### Edad
 
 ```{python}
 (
@@ -138,7 +146,7 @@ credit_record = (
 )
 ```
 
-### Hay outliers persona de mas de 100 anios
+Se observan valores atípicos en la edad, con registros de personas de 100 años o más.
 
 ```{python}
 (
@@ -147,7 +155,7 @@ credit_record = (
 )
 ```
 
-### Se elinan estos registros aunque son solo 7
+Se eliminan los siete registros que cumplen este criterio.
 
 ```{python}
 credit_record = (
@@ -155,6 +163,8 @@ credit_record = (
     .filter(pl.col('Age') < 100)
 )
 ```
+
+### Género y nivel educativo
 
 ```{python}
 (
@@ -173,6 +183,8 @@ credit_record = (
 
 )
 ```
+
+### Ingresos
 
 ```{python}
 (
@@ -199,7 +211,7 @@ credit_record = (
 )
 ```
 
-### La clase 0 esta ligeramente con valores mas altos que la 1 podria ser util
+La clase 0 presenta valores ligeramente superiores a los de la clase 1. Esta diferencia podría ser útil para el modelado.
 
 ```{python}
 (
@@ -210,7 +222,7 @@ credit_record = (
 )
 ```
 
-### Hay algunos outliers log \> 12
+Se observan algunos valores atípicos por encima de 12 en la escala logarítmica. La consulta siguiente muestra los valores a partir de 14.
 
 ```{python}
 (
@@ -219,7 +231,9 @@ credit_record = (
 )
 ```
 
-### No se eliminaran los outliers aunque justo coinciden todos con loan no aprovados, lo cual es antiintuitivo , pero luego en el modelo se vera si hay alguna relacion no lineal con otras variables
+Se conservan los valores atípicos revisados. Todos corresponden a préstamos rechazados, un resultado que llama la atención. En el modelado se explorará si existe alguna relación no lineal con otras variables.
+
+### Experiencia laboral
 
 ```{python}
 (
@@ -246,7 +260,9 @@ credit_record = (
 )
 ```
 
-### No parece haber nada raro
+La revisión no muestra valores que parezcan anómalos.
+
+### Situación habitacional
 
 ```{python}
 (
@@ -256,7 +272,9 @@ credit_record = (
           )
 ```
 
-### Para ver haber una relacion OTHER y RENT tienen mas porcentaje de aprobacion que las demas
+Las categorías `OTHER` y `RENT` presentan una proporción de aprobaciones mayor que las demás, lo que sugiere una posible relación con el resultado de la solicitud.
+
+### Monto del préstamo
 
 ```{python}
 (
@@ -273,7 +291,7 @@ credit_record = (
 )
 ```
 
-### No parecen ser outliers graves, tambien vemos que para los creditos aprobados suele haber un ligero aumento de monto de loan en la distribucion
+Los montos revisados no parecen ser valores atípicos extremos. La distribución de los préstamos aprobados muestra montos ligeramente superiores.
 
 ```{python}
 (
@@ -285,6 +303,8 @@ credit_record = (
           )
 ```
 
+### Finalidad del préstamo
+
 ```{python}
 (
     ggplot(credit_record,aes(x = 'Loan Intent',fill='Loan Status',color='Loan Status'))
@@ -294,7 +314,9 @@ credit_record = (
           )
 ```
 
-### Mas del 25% en Debtconsoolidation homeimprvment y medical fueron creditos aprovados
+En las categorías de consolidación de deudas, mejoras del hogar y gastos médicos, se aprobó más del 25 % de las solicitudes.
+
+### Tasa de interés
 
 ```{python}
 (
@@ -316,7 +338,9 @@ credit_record = (
           )
 ```
 
-### No hay muchos outliers ademas tambien el para los valores de credito aprovado suele haber mas valores de rate
+Se observan pocos valores atípicos. Los préstamos aprobados tienden a presentar tasas de interés más altas.
+
+### Proporción del préstamo respecto a los ingresos
 
 ```{python}
 (
@@ -328,7 +352,7 @@ credit_record = (
           )
 ```
 
-## Veamos putliers
+Se revisan los valores extremos de esta proporción.
 
 ```{python}
 (
@@ -351,7 +375,7 @@ credit_record_temp = (
           )
 ```
 
-### La distribuucion de boxplot dan igual, no parece ser un error de calculo,se considera valido
+Los diagramas de caja muestran distribuciones similares para la proporción original y la calculada. No se aprecia un error de cálculo, por lo que se consideran válidos los valores revisados.
 
 ```{python}
 (
@@ -363,7 +387,9 @@ credit_record_temp = (
           )
 ```
 
-### Parecee haber valores mas grandes de % de income que represeta el caredito para los casos aprovados Tambien pareciera ser antiintuitivo
+En los préstamos aprobados, el monto solicitado parece representar una proporción mayor de los ingresos, un resultado que también llama la atención.
+
+### Antigüedad del historial crediticio
 
 ```{python}
 (
@@ -385,7 +411,7 @@ credit_record_temp = (
           )
 ```
 
-### Mismas distribuciones reviso los outliers
+Las distribuciones por clase son similares. Se revisan los valores atípicos.
 
 ```{python}
 (
@@ -394,7 +420,9 @@ credit_record_temp = (
 )
 ```
 
-### No parece haber un error asumible los age estran bien
+Las edades de los registros revisados parecen plausibles y no sugieren un error evidente.
+
+### Puntuación crediticia
 
 ```{python}
 (
@@ -415,7 +443,7 @@ credit_record_temp = (
           )
 ```
 
-### Mismas distribuciones reviso outliers \< 500
+Las distribuciones por clase son similares. Se revisan las puntuaciones de 500 o menos.
 
 ```{python}
 (
@@ -424,7 +452,9 @@ credit_record_temp = (
 )
 ```
 
-### La mayoria tiene pocos o 0 anis de experiencia de estudiantes o sin previus loan explicando el bajo score
+La mayoría de los casos revisados presenta poca o ninguna experiencia laboral, corresponde a estudiantes o no registra préstamos previos. Estas características podrían explicar las puntuaciones bajas.
+
+### Antecedentes crediticios
 
 ```{python}
 (
@@ -434,6 +464,8 @@ credit_record_temp = (
     + theme(axis_text_x=element_text(rotation=45, ha='right'))
           )
 ```
+
+## Correlación entre variables numéricas
 
 ```{python}
 credit_numeric = credit_record.select(
@@ -456,15 +488,17 @@ sns.heatmap(
 plt.title('Matriz de correlación')
 ```
 
-### Guardamos el dataset filtrado final para usar
+## Exportación de los datos filtrados
 
 ```{python}
 credit_record.write_csv('data/silver/clean_loan.csv')
 
 ```
 
-### Aproxidamente un 50% de los que no tuvieron inclumpimientos se les dio credito y el otro 50% no , y el 100% de los que no tuvieron si se le dio.
+## Conclusiones
 
-## En conclusion no hay variables particularmente predictoras, asique se hara modelado para ver si se encuentra alguna relacion que permita predecir el resultado, para la toma de decisiones.
+La observación sobre `Previous Loan` registra dos resultados: aproximadamente un 50 % de aprobaciones y un 50 % de rechazos para quienes no tuvieron incumplimientos, y un 100 % de aprobaciones para un segundo grupo. La descripción original también identifica a este segundo grupo como personas sin incumplimientos, por lo que no queda clara la distinción.
 
-### El unico cambio del dataset original ademas de variables de ayuda es el casteo de la clase Loan Status a Categorical , pero eso se trabajara
+El análisis exploratorio no identifica variables que destaquen por sí solas como predictoras. En la etapa de modelado se buscarán relaciones que permitan predecir el resultado de la solicitud y apoyar la toma de decisiones.
+
+Además del filtrado y de las variables auxiliares descritas, se convirtió `Loan Status` al tipo `Categorical`. El tratamiento de esta variable se retomará más adelante.
