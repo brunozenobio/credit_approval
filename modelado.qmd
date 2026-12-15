@@ -51,6 +51,8 @@ X_train,X_val,y_train,y_val = train_test_split(X_train,y_train,test_size = 0.2,s
 
 Las variables numéricas se estandarizan y se aplica codificación *one-hot* a las variables categóricas seleccionadas. Estas transformaciones se incorporan a los *pipelines* para ajustarlas en la partición de entrenamiento de cada iteración de la validación cruzada.
 
+
+## Como se menciono anteriormente, la variable previous loan , parece definir direcamente no aprobar un prestamo a una persona con impagos previos, esto a priori puede entorpecer un poco el modelo, haciendo que esta variable tenga el mayor peso para estos casos, en una situacion ideal, se podria por ejemplo, filtrar primero las personas que no tengan impagos (rechazarlos directamente) y eliminar esta variable, al final se mostrara como resultan las metricas sin la variable, pero con fines ilustrativos se dejara en el modelado principal
 ```{python}
 # Se contempla la codificación one-hot para Education.
 dummy = ['Gender','Education','Home Onwership','Loan Intent']
@@ -91,7 +93,7 @@ pipeline_lr = make_pipeline(
 )
 
 grid_param_lr = [{
-    'logisticregression__C': np.linspace(0, 2, 10),
+    'logisticregression__C': np.linspace(-3, 2, 10),
     'logisticregression__solver': ['saga'],
     'logisticregression__l1_ratio': np.linspace(1e-3, 1, 10),
     'logisticregression__penalty': ['elasticnet']
@@ -127,7 +129,7 @@ y_proba_lr = best_model_lr.predict_proba(X_val)[:, 1]
 Según la interpretación utilizada en este análisis, la clase **0** representa una solicitud rechazada y la clase **1**, una aprobada.
 
 | Resultado | Interpretación |
-| --- | --- |
+|------------------------------------|------------------------------------|
 | Verdadero positivo (TP) | Se predice una aprobación y el registro indica aprobación. |
 | Falso positivo (FP) | Se predice una aprobación y el registro indica rechazo. |
 | Verdadero negativo (TN) | Se predice un rechazo y el registro indica rechazo. |
@@ -540,9 +542,9 @@ En validación, el *random forest* produce menos falsos positivos que la regresi
 Todos los modelos alcanzaron el *recall* mínimo esperado. Para reducir el riesgo de elegir un modelo que haya memorizado los datos, se priorizó el que mostró la menor diferencia entre entrenamiento y validación: el árbol de decisión.
 
 | Métrica del árbol de decisión | Entrenamiento | Validación |
-| --- | ---: | ---: |
-| *Recall* | 0,83 | 0,80 |
-| Especificidad | 0,94 | 0,94 |
+|-------------------------------|--------------:|-----------:|
+| *Recall*                      |          0,83 |       0,80 |
+| Especificidad                 |          0,94 |       0,94 |
 
 - **Recall (80,1 %):** de cada 100 solicitudes históricamente aprobadas, el árbol clasifica aproximadamente 80 como aprobadas y 20 como rechazadas.
 - **Especificidad (94 %):** de cada 100 solicitudes históricamente rechazadas, el árbol clasifica aproximadamente 94 como rechazadas y 6 como aprobadas.
@@ -726,7 +728,7 @@ model = joblib.load('modelo.joblib')
 
 
 y_proba_pred = model.get('model').predict_proba(X_test)[:,1]
-y_pred = (y_proba_pred > model.get('threshold')).astype(int)
+y_pred = (y_proba_pred >= model.get('threshold')).astype(int)
 ```
 
 ```{python}

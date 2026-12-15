@@ -9,8 +9,6 @@ model <- joblib$load('modelo.joblib')
 
 datos <- read.csv('data/gold/test_data.csv',check.names=FALSE)
 
-#proba <- model$model$predict_proba(datos)[,2]
-#pred <- as.integer(proba > model$trehshold)
 
 #### APLICACION
 library(shiny) 
@@ -231,7 +229,7 @@ server <- function(input,output,session){
     input$treshold})
   proba <- model$model$predict_proba((datos |> select(-`Loan Status`)))[,2]
   pred <- reactive({
-  as.integer(proba > tresh() / 100)
+  as.integer(proba >= tresh() / 100)
   })
   matriz_confusion <- reactive({
     table(
@@ -312,7 +310,7 @@ server <- function(input,output,session){
 
     probabilidad <- probabilidad_individual()
     umbral <- model$threshold
-    aprobada <- probabilidad > umbral
+    aprobada <- probabilidad >= umbral
     tagList(
       value_box(
         title = "Clase predicha",
