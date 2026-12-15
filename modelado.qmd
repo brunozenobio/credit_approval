@@ -89,7 +89,7 @@ Se ajusta una regresión logística y se selecciona el parámetro de regularizac
 pipeline_lr = make_pipeline(
     feature_engineering,
     prep,
-    LogisticRegression(max_iter=1000)
+    LogisticRegression(max_iter=1000,random_state=1)
 )
 
 grid_param_lr = [{
@@ -157,7 +157,7 @@ plt.title('Regression Lineal Umbral 0,5')
 plt.show()
 ```
 
-Con el umbral predeterminado, se reportan un *recall* de 0,74 y una especificidad de 0,94. También se reporta que el modelo rechaza el 20 % de las solicitudes históricamente aprobadas y aprueba el 9 % de las históricamente rechazadas. Estos porcentajes no coinciden con las métricas indicadas.
+Con el umbral predeterminado, se reportan un *recall* de 0,74 y una especificidad de 0,94. Esto significa que  modelo rechaza el 26 % de las solicitudes históricamente aprobadas y aprueba el 6 % de las históricamente rechazadas. Estos porcentajes no coinciden con las métricas indicadas.
 
 ### Evaluación y ajuste del umbral
 
@@ -243,7 +243,7 @@ plt.show()
 
 ### Interpretación de los resultados
 
-Para el umbral seleccionado (`umbral_lr`), el resumen de validación reporta un **recall del 80 %** y una **especificidad del 92 %**. La interpretación por cada 100 solicitudes indica aproximadamente 81 aprobaciones correctas entre las aprobaciones registradas y 91 rechazos correctos entre los rechazos registrados. Estas cifras no coinciden exactamente con los porcentajes del resumen.
+Para el umbral seleccionado (`umbral_lr`), el resumen de validación reporta un **recall del 80 %** y una **especificidad del 91 %**. La interpretación por cada 100 solicitudes indica aproximadamente 80 aprobaciones correctas entre las aprobaciones registradas y 91 rechazos correctos entre los rechazos registrados. 
 
 Estas métricas describen en qué medida el modelo reproduce las decisiones observadas. El umbral se eligió maximizando la especificidad entre las opciones con un *recall* superior al 80 %.
 
@@ -362,7 +362,7 @@ best_tresh_score_tree['specificity_train'] = tn / (tn + fp)
 best_tresh_score_tree
 ```
 
-Con el umbral ajustado, el árbol alcanza un *recall* de 0,80 y una especificidad de 0,94. La comparación del ajuste indica que el *recall* aumentó casi 10 puntos y que la especificidad bajó del 97 % al 94 %. Estas variaciones no coinciden con los valores indicados para el umbral predeterminado.
+Con el umbral ajustado, el árbol alcanza un *recall* de 0,80 y una especificidad de 0,94. La comparación del ajuste indica que el *recall* aumentó casi 4 puntos y que la especificidad bajó del 96 % al 94 %. 
 
 Las diferencias entre entrenamiento y validación son del 2,9 % en *recall* y del 0,1 % en especificidad, lo que sugiere un sobreajuste mínimo.
 
