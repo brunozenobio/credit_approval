@@ -497,6 +497,6 @@ credit_record.write_csv('data/silver/clean_loan.csv')
 
 La observación sobre `Previous Loan` registra dos resultados: aproximadamente un 50 % de aprobaciones y un 50 % de rechazos para quienes no tuvieron incumplimientos, y un 100 % de rechazos para un segundo grupo. Esto nos podria indicar que la variable, esta asociada a si tuvieron prestamos impagos en el pasado, y podria entorpecer algo el aprendizaje del modelo.
 
-El análisis exploratorio no identifica variables que destaquen por sí solas como predictoras. En la etapa de modelado se buscarán relaciones que permitan predecir el resultado de la solicitud y apoyar la toma de decisiones.
+ En la etapa de modelado se buscarán relaciones que permitan predecir el resultado de la solicitud y apoyar la toma de decisiones.
 
 Además del filtrado y de las variables auxiliares descritas, se convirtió `Loan Status` al tipo `Categorical`. El tratamiento de esta variable se retomará más adelante.

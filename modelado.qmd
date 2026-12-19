@@ -5,6 +5,9 @@
 El objetivo es comparar modelos de clasificación para predecir si se aprueba una solicitud de préstamo. El conjunto de validación se utiliza para comparar los modelos y explorar umbrales de decisión. El conjunto de prueba se reserva para la evaluación final.
 
 ```{python}
+import json
+from pathlib import Path
+
 import numpy as np
 import polars as pl
 from  plotnine import  *
@@ -12,7 +15,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 
-from sklearn.model_selection import train_test_split,GridSearchCV
+from sklearn.model_selection import train_test_split,GridSearchCV,RandomizedSearchCV
 from sklearn.decomposition import PCA
 from sklearn.preprocessing import StandardScaler,OneHotEncoder,OrdinalEncoder
 from sklearn.preprocessing import FunctionTransformer
@@ -21,7 +24,7 @@ from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import make_pipeline
 from sklearn.linear_model import LogisticRegression
 from sklearn.tree import DecisionTreeClassifier
-from sklearn.ensemble import RandomForestClassifier
+from xgboost import XGBClassifier
 from sklearn.metrics import roc_auc_score,ConfusionMatrixDisplay,classification_report,RocCurveDisplay,roc_curve,confusion_matrix
 from sklearn.inspection import permutation_importance
 
@@ -51,8 +54,8 @@ X_train,X_val,y_train,y_val = train_test_split(X_train,y_train,test_size = 0.2,s
 
 Las variables numéricas se estandarizan y se aplica codificación *one-hot* a las variables categóricas seleccionadas. Estas transformaciones se incorporan a los *pipelines* para ajustarlas en la partición de entrenamiento de cada iteración de la validación cruzada.
 
-
 ## Como se menciono anteriormente, la variable previous loan , parece definir direcamente no aprobar un prestamo a una persona con impagos previos, esto a priori puede entorpecer un poco el modelo, haciendo que esta variable tenga el mayor peso para estos casos, en una situacion ideal, se podria por ejemplo, filtrar primero las personas que no tengan impagos (rechazarlos directamente) y eliminar esta variable, al final se mostrara como resultan las metricas sin la variable, pero con fines ilustrativos se dejara en el modelado principal
+
 ```{python}
 # Se contempla la codificación one-hot para Education.
 dummy = ['Gender','Education','Home Onwership','Loan Intent']
@@ -93,15 +96,15 @@ pipeline_lr = make_pipeline(
 )
 
 grid_param_lr = [{
-    'logisticregression__C': np.linspace(-3, 2, 10),
+    'logisticregression__C': np.logspace(-3, 2, 10),
     'logisticregression__solver': ['saga'],
     'logisticregression__l1_ratio': np.linspace(1e-3, 1, 10),
     'logisticregression__penalty': ['elasticnet']
 }]
 
-gv_lr = GridSearchCV(
+gv_lr = RandomizedSearchCV(
     estimator=pipeline_lr,
-    param_grid=grid_param_lr,
+    param_distributions=grid_param_lr,
     scoring='roc_auc',
     cv=10,
     refit=True,
@@ -157,7 +160,7 @@ plt.title('Regression Lineal Umbral 0,5')
 plt.show()
 ```
 
-Con el umbral predeterminado, se reportan un *recall* de 0,74 y una especificidad de 0,94. Esto significa que  modelo rechaza el 26 % de las solicitudes históricamente aprobadas y aprueba el 6 % de las históricamente rechazadas. Estos porcentajes no coinciden con las métricas indicadas.
+Con el umbral predeterminado, se reportan un *recall* de 0,74 y una especificidad de 0,94. Esto significa que modelo rechaza el 26 % de las solicitudes históricamente aprobadas y aprueba el 6 % de las históricamente rechazadas.
 
 ### Evaluación y ajuste del umbral
 
@@ -243,7 +246,7 @@ plt.show()
 
 ### Interpretación de los resultados
 
-Para el umbral seleccionado (`umbral_lr`), el resumen de validación reporta un **recall del 80 %** y una **especificidad del 91 %**. La interpretación por cada 100 solicitudes indica aproximadamente 80 aprobaciones correctas entre las aprobaciones registradas y 91 rechazos correctos entre los rechazos registrados. 
+Para el umbral seleccionado (`umbral_lr`), el resumen de validación reporta un **recall del 80 %** y una **especificidad del 91 %**. La interpretación por cada 100 solicitudes indica aproximadamente 80 aprobaciones correctas entre las aprobaciones registradas y 91 rechazos correctos entre los rechazos registrados.
 
 Estas métricas describen en qué medida el modelo reproduce las decisiones observadas. El umbral se eligió maximizando la especificidad entre las opciones con un *recall* superior al 80 %.
 
@@ -362,9 +365,9 @@ best_tresh_score_tree['specificity_train'] = tn / (tn + fp)
 best_tresh_score_tree
 ```
 
-Con el umbral ajustado, el árbol alcanza un *recall* de 0,80 y una especificidad de 0,94. La comparación del ajuste indica que el *recall* aumentó casi 4 puntos y que la especificidad bajó del 96 % al 94 %. 
+Con el umbral ajustado, el árbol alcanza un *recall* de 0,80 y una especificidad de 0,94. La comparación del ajuste indica que el *recall* aumentó casi 4 puntos y que la especificidad bajó del 96 % al 94 %.
 
-Las diferencias entre entrenamiento y validación son del 2,9 % en *recall* y del 0,1 % en especificidad, lo que sugiere un sobreajuste mínimo.
+Las diferencias entre entrenamiento y validación son de aproximadamente 3 puntos porcentuales en *recall* y 0,2 puntos en especificidad. La brecha observada en esta partición es pequeña.
 
 ### Métricas con el umbral seleccionado
 
@@ -386,68 +389,78 @@ plt.title(f'Regression Lineal Umbral {umbral_dt}')
 plt.show()
 ```
 
-## Modelo 3: random forest
+## Modelo 3: XGBoost
 
-Se evalúa un conjunto de árboles variando la profundidad, el criterio de partición y el número de estimadores. Al igual que en la regresión logística, se usa ROC AUC como criterio de comparación.
+Se evalúa XGBoost, que combina árboles mediante *gradient boosting*. Se comparan el número de árboles, la profundidad, la tasa de aprendizaje, las proporciones de muestreo de filas y columnas y los parámetros de regularización. Se usa ROC AUC en validación cruzada como criterio de selección; `logloss` es la métrica configurada dentro del estimador.
 
 ```{python}
-pipeline_rf = make_pipeline(
+pipeline_xgb = make_pipeline(
     feature_engineering,
     prep,
-    RandomForestClassifier(random_state=2)
+    XGBClassifier(
+        objective="binary:logistic",
+        eval_metric="logloss",
+        tree_method="hist",
+        random_state=42,
+        n_jobs=1
+    )
 )
 
-grid_rf = [{
-    'randomforestclassifier__max_depth': [5,25, 50, 100, 150, 200, 250],
-    'randomforestclassifier__criterion': ['gini', 'entropy'],
-    'randomforestclassifier__n_estimators': [50, 100, 200, 250, 300],
-    'randomforestclassifier__min_samples_leaf':[1,10,50]
-}]
+grid_xgb = {
+    "xgbclassifier__n_estimators": [100, 200, 300],
+    "xgbclassifier__max_depth": [3, 5, 7],
+    "xgbclassifier__learning_rate": [0.03, 0.05, 0.1,1.0],
+    "xgbclassifier__subsample": [0.8, 1.0],
+    "xgbclassifier__colsample_bytree": [0.8, 1.0],
+    "xgbclassifier__min_child_weight": [1, 5],
+    "xgbclassifier__reg_lambda": [1, 5, 10],
+    "xgbclassifier__gamma": [0, 1]
+}
 
-gv_rf = GridSearchCV(
-    estimator=pipeline_rf,
-    param_grid=grid_rf,
+gv_xgb = RandomizedSearchCV(
+    estimator=pipeline_xgb,
+    param_distributions=grid_xgb,
     cv=10,
     refit=True,
     n_jobs=4,
     scoring='roc_auc'
 )
-gv_rf.fit(X_train, y_train)
+gv_xgb.fit(X_train, y_train)
 ```
 
 ```{python}
-best_model_rf = gv_rf.best_estimator_
-y_pred_rf = best_model_rf.predict(X_val)  # Umbral predeterminado: 0,5.
-y_proba_rf = best_model_rf.predict_proba(X_val)[:, 1]
+best_model_xgb = gv_xgb.best_estimator_
+y_pred_xgb = best_model_xgb.predict(X_val)  # Umbral predeterminado: 0,5.
+y_proba_xgb = best_model_xgb.predict_proba(X_val)[:, 1]
 ```
 
 ### Métricas con el umbral predeterminado
 
 > ```{python}
-> print(classification_report(y_val, y_pred_rf))
+> print(classification_report(y_val, y_pred_xgb))
 > ```
+
+En la ejecución reportada, XGBoost obtuvo una especificidad aproximada de 0,97 y un *recall* cercano a 0,80 con el umbral predeterminado. El reporte de clasificación permite consultar los valores con mayor precisión.
 
 ```{python}
 ConfusionMatrixDisplay.from_predictions(
     y_val,
-    y_pred_rf,
+    y_pred_xgb,
     cmap="Blues"
 )
-plt.title('Ra dom Forest Umbral 0,5')
+plt.title('XGBoost — Umbral 0,5')
 
 
 plt.show()
 ```
-
-Con el umbral predeterminado, el modelo obtiene una especificidad de 0,97 y un *recall* de 0,75, por debajo del mínimo esperado.
 
 ### Evaluación y ajuste del umbral
 
 ```{python}
 RocCurveDisplay.from_predictions(
     y_val,
-    y_proba_rf,
-    name="Random Forest"
+    y_proba_xgb,
+    name="XGBoost"
 )
 
 plt.plot([0, 1], [0, 1], linestyle="--", color="gray")
@@ -457,21 +470,21 @@ plt.show()
 
 ```{python}
 fpr, tpr, thresholds = roc_curve(
-    y_val, y_proba_rf, pos_label=1, drop_intermediate=False
+    y_val, y_proba_xgb, pos_label=1, drop_intermediate=False
 )
 
-results_rf = pd.DataFrame({
-    "Model": 'Random Forest',
+results_xgb = pd.DataFrame({
+    "Model": 'XGBoost',
     "threshold": thresholds,
     "recall": tpr,
     "specificity": 1 - fpr,
 })
-results_rf[results_rf['recall'] > 0.8].sort_values(by=['specificity','recall'],ascending=False).head(15)
+results_xgb[results_xgb['recall'] > 0.8].sort_values(by=['specificity','recall'],ascending=False).head(15)
 ```
 
 ```{python}
-best_tresh_score_forest = (
-    results_rf[results_rf['recall'] > 0.8]
+best_tresh_score_xgb = (
+    results_xgb[results_xgb['recall'] > 0.8]
     .sort_values(
         by=['specificity', 'recall'],
         ascending=False
@@ -480,45 +493,45 @@ best_tresh_score_forest = (
 )
 
 # Extraer el umbral seleccionado en validación.
-umbral_rf = best_tresh_score_forest['threshold'].iloc[0]
+umbral_xgb = best_tresh_score_xgb['threshold'].iloc[0]
 
 # Predecir en el conjunto de entrenamiento con el umbral seleccionado.
-y_proba_train_rf = best_model_rf.predict_proba(X_train)[:, 1]
-y_pred_train_rf = (y_proba_train_rf >= umbral_rf).astype(int)
+y_proba_train_xgb = best_model_xgb.predict_proba(X_train)[:, 1]
+y_pred_train_xgb = (y_proba_train_xgb >= umbral_xgb).astype(int)
 
 # Obtener los conteos de la matriz de confusión.
 tn, fp, fn, tp = confusion_matrix(
-    y_train, y_pred_train_rf
+    y_train, y_pred_train_xgb
 ).ravel()
 
 # Registrar el recall y la especificidad en entrenamiento.
-best_tresh_score_forest['recall_train'] = tp / (tp + fn)
-best_tresh_score_forest['specificity_train'] = tn / (tn + fp)
+best_tresh_score_xgb['recall_train'] = tp / (tp + fn)
+best_tresh_score_xgb['specificity_train'] = tn / (tn + fp)
 
-umbral_rf
+umbral_xgb
 ```
 
 ```{python}
-best_tresh_score_forest
+best_tresh_score_xgb
 ```
 
-Con un umbral de 0,42, el modelo alcanza el *recall* mínimo esperado y una especificidad de 0,96. Frente a los resultados de entrenamiento, estas métricas disminuyen 20 y 4 puntos porcentuales, respectivamente, lo que sugiere un sobreajuste considerable.
+Con un umbral reportado de aproximadamente 0,48, XGBoost alcanza el *recall* mínimo esperado y una especificidad cercana a 0,96. Frente a los resultados de entrenamiento, estas métricas disminuyen aproximadamente 11 y 3 puntos porcentuales, respectivamente. La tabla `best_tresh_score_xgb` permite consultar las métricas de la ejecución y evaluar esa brecha.
 
 ### Métricas con el umbral seleccionado
 
 ```{python}
-y_proba_rf = best_model_rf.predict_proba(X_val)[:, 1]
-y_pred_rf = (y_proba_rf >= umbral_rf).astype(int)
+y_proba_xgb = best_model_xgb.predict_proba(X_val)[:, 1]
+y_pred_xgb = (y_proba_xgb >= umbral_xgb).astype(int)
 
-print(classification_report(y_val, y_pred_rf))
+print(classification_report(y_val, y_pred_xgb))
 
 
 ConfusionMatrixDisplay.from_predictions(
     y_val,
-    y_pred_rf,
+    y_pred_xgb,
     cmap="Blues"
 )
-plt.title(f'Random FOrest Umbral {umbral_rf}')
+plt.title(f'XGBoost — Umbral {umbral_xgb}')
 
 plt.show()
 ```
@@ -530,26 +543,63 @@ best_tresh_score_final = pd.concat(
     [
         best_tresh_score_linear,
         best_tresh_score_tree,
-        best_tresh_score_forest
+        best_tresh_score_xgb
     ],
     ignore_index=True
 )
 best_tresh_score_final
 ```
 
-En validación, el *random forest* produce menos falsos positivos que la regresión logística con un *recall* similar. La tabla `best_tresh_score_final` reúne las métricas de los tres modelos.
+Según los resultados reportados, XGBoost produce menos falsos positivos que la regresión logística en validación con un *recall* similar. La tabla `best_tresh_score_final` reúne las métricas de los tres modelos.
 
-Todos los modelos alcanzaron el *recall* mínimo esperado. Para reducir el riesgo de elegir un modelo que haya memorizado los datos, se priorizó el que mostró la menor diferencia entre entrenamiento y validación: el árbol de decisión.
+Todos los modelos alcanzaron el *recall* mínimo esperado según el resumen reportado. Se eligió el árbol de decisión priorizando su menor diferencia entre entrenamiento y validación. Esa preferencia debe distinguirse del rendimiento en validación: una menor brecha, por sí sola, no demuestra una mejor generalización.
 
 | Métrica del árbol de decisión | Entrenamiento | Validación |
 |-------------------------------|--------------:|-----------:|
 | *Recall*                      |          0,83 |       0,80 |
 | Especificidad                 |          0,94 |       0,94 |
 
-- **Recall (80,1 %):** de cada 100 solicitudes históricamente aprobadas, el árbol clasifica aproximadamente 80 como aprobadas y 20 como rechazadas.
+- **Recall (80,2 %):** de cada 100 solicitudes históricamente aprobadas, el árbol clasifica aproximadamente 80 como aprobadas y 20 como rechazadas.
 - **Especificidad (94 %):** de cada 100 solicitudes históricamente rechazadas, el árbol clasifica aproximadamente 94 como rechazadas y 6 como aprobadas.
 
-Con sus umbrales seleccionados, tanto el árbol como el *random forest* identificaron alrededor del 80 % de las aprobaciones históricas en validación. El *random forest* alcanzó una especificidad del 96 % en validación y un 100 % en ambas métricas en entrenamiento. Su caída entre ambos conjuntos fue de 20 puntos porcentuales en *recall* y de 4 puntos en especificidad. En el árbol, la caída del *recall* fue de 2,9 puntos. Se eligió el árbol por esa menor diferencia, aunque en validación clasifica más rechazos históricos como aprobaciones.
+Con sus umbrales seleccionados, tanto el árbol como XGBoost identificaron alrededor del 80 % de las aprobaciones históricas en validación según las métricas reportadas. XGBoost alcanzó una especificidad aproximada del 96 %, con caídas de entrenamiento a validación de unos 11 puntos porcentuales en *recall* y 3 en especificidad. En el árbol, la caída del *recall* fue de aproximadamente 3 puntos. Se eligió el árbol por esa menor diferencia, aunque en validación clasifica más rechazos históricos como aprobaciones.
+
+### Exportación de los resultados del experimento
+
+Se guardan los mejores parámetros y los resultados completos de validación cruzada de la regresión logística, el árbol de decisión y XGBoost. También se exporta la comparación de sus umbrales, recall y especificidad en entrenamiento y validación. Los archivos se generan en `resultados/` y se actualizan con cada ejecución.
+
+La exportación se realiza antes de reutilizar `gv_dt` en el análisis sin `Previous Loan`, para registrar el árbol de la comparación principal.
+
+```{python}
+salida = Path("resultados")
+salida.mkdir(parents=True, exist_ok=True)
+
+busquedas = {
+    "regresion_logistica": gv_lr,
+    "arbol_decision": gv_dt,
+    "xgboost": gv_xgb,
+}
+
+for nombre, busqueda in busquedas.items():
+    # Convertir los escalares de NumPy a tipos nativos para conservar números en JSON.
+    mejores_parametros = {
+        parametro: valor.item() if isinstance(valor, np.generic) else valor
+        for parametro, valor in busqueda.best_params_.items()
+    }
+    with (salida / f"{nombre}_parametros.json").open("w", encoding="utf-8") as archivo:
+        json.dump(mejores_parametros, archivo, ensure_ascii=False, indent=2, allow_nan=False)
+        archivo.write("\n")
+
+    pd.DataFrame(busqueda.cv_results_).to_csv(
+        salida / f"{nombre}_validacion_cruzada.csv",
+        index=False
+    )
+
+best_tresh_score_final.to_csv(
+    salida / "comparacion_modelos.csv",
+    index=False
+)
+```
 
 ### Evaluación en el conjunto de prueba
 
@@ -580,7 +630,7 @@ Para estimar la importancia de cada variable, se mezclan sus valores y se mide c
 
 ```{python}
 res = permutation_importance(
-    estimator = best_model_rf,
+    estimator = best_model_dt,
     X= X_val.to_pandas(),
     y = y_val.to_numpy(),
     scoring = 'roc_auc',
@@ -614,16 +664,16 @@ plt.barh(
 plt.axvline(0, color="black", linewidth=0.8)
 plt.xlabel("Disminución media del ROC AUC")
 plt.ylabel("Variable")
-plt.title("Importancia por permutación — Random Forest")
+plt.title("Importancia por permutación — Árbol de decisión")
 plt.tight_layout()
 plt.show()
 ```
 
-En validación, `Previous Loan` fue la variable con mayor importancia por permutación: al mezclar sus valores, el ROC AUC disminuyó aproximadamente 0,27 puntos en promedio. Le siguieron `Loan interest Rate` y `Loan percentage`, con disminuciones cercanas a 0,03 puntos. El modelo depende especialmente de `Previous Loan` para distinguir las clases. Por sí sola, esta técnica no establece una relación causal ni indica la dirección del efecto.
+En validación, `Previous Loan` fue la variable con mayor importancia por permutación en el árbol de decisión: al mezclar sus valores, el ROC AUC disminuyó aproximadamente 0,36 puntos en promedio. Le siguieron `Loan interest Rate`, `Person Income` y `Loan percentage`, con disminuciones cercanas a 0,044, 0,031 y 0,028 puntos, respectivamente. El árbol depende especialmente de `Previous Loan` para distinguir las clases. Por sí sola, esta técnica no establece una relación causal ni indica la dirección del efecto.
 
-## Análisis de sensibilidad sin `Previous Loan`
+## Análisis del subgrupo `Previous Loan = No`
 
-Se vuelve a entrenar el árbol de decisión sin `Previous Loan` para explorar una posible fuga de datos, ya que no se conoce el origen de esa variable.
+Se filtran entrenamiento y validación a las solicitudes con `Previous Loan = No` y se vuelve a entrenar el árbol sin esa columna, que es constante dentro del subgrupo. Este experimento estudia una población distinta de la utilizada en la comparación principal; no aísla el efecto de retirar la variable del conjunto completo.
 
 ```{python}
 feature_engineering = FunctionTransformer(create_features)
@@ -657,6 +707,7 @@ gv_dt = GridSearchCV(
     n_jobs=4,
     scoring='roc_auc'
 )
+
 gv_dt.fit(X_train.drop( 'Previous Loan'), y_train)
 
 
@@ -671,7 +722,7 @@ y_pred_proba = model.predict_proba(X_val.drop('Previous Loan'))[:, 1]
 RocCurveDisplay.from_predictions(
     y_val,
     y_pred_proba,
-    name="Árbol sin Previous Loan"
+    name="Árbol — Subgrupo Previous Loan = No"
 )
 
 plt.plot([0, 1], [0, 1], linestyle="--", color="gray")
@@ -685,7 +736,7 @@ fpr, tpr, thresholds = roc_curve(
 )
 
 results_dt_sin_previous_loan = pd.DataFrame({
-    "Model": 'Árbol sin Previous Loan',
+    "Model": 'Árbol — Subgrupo Previous Loan = No',
     "threshold": thresholds,
     "recall": tpr,
     "specificity": 1 - fpr,
@@ -695,7 +746,7 @@ results_dt_sin_previous_loan.query("recall > 0.8").sort_values(
 ).head(15)
 ```
 
-Sin `Previous Loan`, el árbol obtiene una especificidad de 0,97 y un *recall* de 0,64. La curva ROC muestra que, para aumentar el *recall*, la tasa de falsos positivos debe subir más que en los otros modelos. Pese a la caída del rendimiento, el árbol sigue obteniendo información de otras variables. Al ajustar el umbral para un *recall* cercano a 0,80, la especificidad no supera 0,83.
+El reporte de clasificación y la tabla de umbrales anteriores corresponden únicamente al subgrupo `Previous Loan = No`. Sus métricas no son directamente comparables con las del conjunto completo, porque se excluyeron solicitudes tanto de entrenamiento como de validación. Para medir solamente el efecto de quitar `Previous Loan`, hace falta conservar las mismas filas y particiones en ambos experimentos.
 
 No se sabe si `Previous Loan` está disponible antes o después de conocer `Loan Status`. Dado el carácter ilustrativo del trabajo, se conserva en el modelo final.
 
