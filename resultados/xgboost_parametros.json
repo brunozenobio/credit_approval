@@ -1,0 +1,10 @@
+{
+  "xgbclassifier__subsample": 0.8,
+  "xgbclassifier__reg_lambda": 1,
+  "xgbclassifier__n_estimators": 200,
+  "xgbclassifier__min_child_weight": 5,
+  "xgbclassifier__max_depth": 7,
+  "xgbclassifier__learning_rate": 0.1,
+  "xgbclassifier__gamma": 1,
+  "xgbclassifier__colsample_bytree": 1.0
+}

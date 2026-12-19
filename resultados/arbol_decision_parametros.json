@@ -1,0 +1,5 @@
+{
+  "decisiontreeclassifier__criterion": "gini",
+  "decisiontreeclassifier__max_depth": 12,
+  "decisiontreeclassifier__min_samples_leaf": 50
+}

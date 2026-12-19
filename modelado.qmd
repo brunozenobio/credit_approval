@@ -54,7 +54,7 @@ X_train,X_val,y_train,y_val = train_test_split(X_train,y_train,test_size = 0.2,s
 
 Las variables numéricas se estandarizan y se aplica codificación *one-hot* a las variables categóricas seleccionadas. Estas transformaciones se incorporan a los *pipelines* para ajustarlas en la partición de entrenamiento de cada iteración de la validación cruzada.
 
-## Como se menciono anteriormente, la variable previous loan , parece definir direcamente no aprobar un prestamo a una persona con impagos previos, esto a priori puede entorpecer un poco el modelo, haciendo que esta variable tenga el mayor peso para estos casos, en una situacion ideal, se podria por ejemplo, filtrar primero las personas que no tengan impagos (rechazarlos directamente) y eliminar esta variable, al final se mostrara como resultan las metricas sin la variable, pero con fines ilustrativos se dejara en el modelado principal
+En los datos, todas las solicitudes con `Previous Loan = Yes` figuran como rechazadas. Esta asociación hace necesario revisar el significado y la disponibilidad temporal de la variable. Se conserva en el experimento principal y, al final, se vuelve a entrenar el árbol sin ella, manteniendo las mismas filas y particiones para comparar los resultados.
 
 ```{python}
 # Se contempla la codificación one-hot para Education.
@@ -86,7 +86,7 @@ model_result = pd.DataFrame()
 
 ## Modelo 1: regresión logística
 
-Se ajusta una regresión logística y se selecciona el parámetro de regularización `C` mediante validación cruzada, con el área bajo la curva ROC (ROC AUC) como criterio.
+Se ajusta una regresión logística y se seleccionan el parámetro de regularización `C` y la combinación de penalizaciones `l1_ratio` mediante validación cruzada, con el área bajo la curva ROC (ROC AUC) como criterio. La búsqueda aleatoria evalúa diez combinaciones con semilla 2.
 
 ```{python}
 pipeline_lr = make_pipeline(
@@ -105,6 +105,8 @@ grid_param_lr = [{
 gv_lr = RandomizedSearchCV(
     estimator=pipeline_lr,
     param_distributions=grid_param_lr,
+    n_iter=10,
+    random_state=2,
     scoring='roc_auc',
     cv=10,
     refit=True,
@@ -155,12 +157,12 @@ ConfusionMatrixDisplay.from_predictions(
     cmap="Blues"
 )
 
-plt.title('Regression Lineal Umbral 0,5')
+plt.title('Regresión logística — Umbral 0,5')
 
 plt.show()
 ```
 
-Con el umbral predeterminado, se reportan un *recall* de 0,74 y una especificidad de 0,94. Esto significa que modelo rechaza el 26 % de las solicitudes históricamente aprobadas y aprueba el 6 % de las históricamente rechazadas.
+Con el umbral predeterminado, la regresión logística obtiene un *recall* del 74,38 % y una especificidad del 94,03 %. Rechaza aproximadamente el 25,6 % de las solicitudes históricamente aprobadas y aprueba el 6,0 % de las históricamente rechazadas.
 
 ### Evaluación y ajuste del umbral
 
@@ -171,7 +173,7 @@ La curva ROC muestra cómo cambian el *recall* y la tasa de falsos positivos al 
 RocCurveDisplay.from_predictions(
     y_val,
     y_proba_lr,
-    name="Logistic Regression"
+    name="Regresión logística"
 )
 
 plt.plot([0, 1], [0, 1], linestyle="--", color="gray")
@@ -185,7 +187,7 @@ fpr, tpr, thresholds = roc_curve(
 )
 
 results_lr = pd.DataFrame({
-    "Model": 'Regression Linear',
+    "Model": 'Regresión logística',
     "threshold": thresholds,
     "recall": tpr,
     "specificity": 1 - fpr,
@@ -222,7 +224,7 @@ best_tresh_score_linear
 
 ```
 
-Con un umbral cercano a 0,4, el *recall* sube a 0,80 y la especificidad queda en 0,91. Las diferencias entre entrenamiento y validación son de aproximadamente 2,6 % en *recall* y 0,4 % en especificidad, lo que sugiere que el sobreajuste es limitado.
+Con un umbral de 0,4004, el *recall* sube al 80,06 % y la especificidad queda en el 91,50 %. El *recall* pasa del 82,75 % en entrenamiento al 80,06 % en validación, una caída de 2,69 puntos porcentuales. La especificidad de validación supera a la de entrenamiento en 0,40 puntos.
 
 ### Métricas con el umbral seleccionado
 
@@ -238,7 +240,7 @@ ConfusionMatrixDisplay.from_predictions(
     y_pred_lr,
     cmap="Blues"
 )
-plt.title(f'Regression Lineal Umbral {umbral_lr}')
+plt.title(f'Regresión logística — Umbral {umbral_lr:.4f}')
 
 
 plt.show()
@@ -246,7 +248,7 @@ plt.show()
 
 ### Interpretación de los resultados
 
-Para el umbral seleccionado (`umbral_lr`), el resumen de validación reporta un **recall del 80 %** y una **especificidad del 91 %**. La interpretación por cada 100 solicitudes indica aproximadamente 80 aprobaciones correctas entre las aprobaciones registradas y 91 rechazos correctos entre los rechazos registrados.
+Para el umbral seleccionado (`umbral_lr`), el resumen de validación obtiene un **recall del 80,06 %** y una **especificidad del 91,50 %**. De las 1.600 aprobaciones registradas identifica correctamente 1.281; de los 5.599 rechazos registrados identifica 5.123.
 
 Estas métricas describen en qué medida el modelo reproduce las decisiones observadas. El umbral se eligió maximizando la especificidad entre las opciones con un *recall* superior al 80 %.
 
@@ -301,12 +303,12 @@ ConfusionMatrixDisplay.from_predictions(
     y_pred_dt,
     cmap="Blues"
 )
-plt.title('Arbol de Descision Umbral 0,5')
+plt.title('Árbol de decisión — Umbral 0,5')
 
 plt.show()
 ```
 
-Con el umbral predeterminado, el árbol de decisión obtiene una especificidad de 0,96 y un *recall* de 0,76. Ambas métricas superan ligeramente las de la regresión logística.
+Con el umbral predeterminado, el árbol de decisión obtiene una especificidad del 96,21 % y un *recall* del 75,88 %. Ambas métricas superan las de la regresión logística con su umbral predeterminado.
 
 ### Evaluación y ajuste del umbral
 
@@ -314,7 +316,7 @@ Con el umbral predeterminado, el árbol de decisión obtiene una especificidad d
 RocCurveDisplay.from_predictions(
     y_val,
     y_proba_dt,
-    name="Tree"
+    name="Árbol de decisión"
 )
 
 plt.plot([0, 1], [0, 1], linestyle="--", color="gray")
@@ -328,7 +330,7 @@ fpr, tpr, thresholds = roc_curve(
 )
 
 results_dt = pd.DataFrame({
-    "Model": "Decision Tree",
+    "Model": "Árbol de decisión",
     "threshold": thresholds,
     "recall": tpr,
     "specificity": 1 - fpr,
@@ -365,9 +367,9 @@ best_tresh_score_tree['specificity_train'] = tn / (tn + fp)
 best_tresh_score_tree
 ```
 
-Con el umbral ajustado, el árbol alcanza un *recall* de 0,80 y una especificidad de 0,94. La comparación del ajuste indica que el *recall* aumentó casi 4 puntos y que la especificidad bajó del 96 % al 94 %.
+Con el umbral ajustado de 0,3636, el árbol alcanza un *recall* del 80,19 % y una especificidad del 94,02 %. Frente al umbral predeterminado, el *recall* aumenta 4,31 puntos porcentuales y la especificidad disminuye 2,20 puntos.
 
-Las diferencias entre entrenamiento y validación son de aproximadamente 3 puntos porcentuales en *recall* y 0,2 puntos en especificidad. La brecha observada en esta partición es pequeña.
+Las diferencias entre entrenamiento y validación son de 3,00 puntos porcentuales en *recall* y 0,21 puntos en especificidad. La brecha observada en esta partición es pequeña.
 
 ### Métricas con el umbral seleccionado
 
@@ -383,7 +385,7 @@ ConfusionMatrixDisplay.from_predictions(
     y_pred_dt,
     cmap="Blues"
 )
-plt.title(f'Regression Lineal Umbral {umbral_dt}')
+plt.title(f'Árbol de decisión — Umbral {umbral_dt:.4f}')
 
 
 plt.show()
@@ -391,7 +393,7 @@ plt.show()
 
 ## Modelo 3: XGBoost
 
-Se evalúa XGBoost, que combina árboles mediante *gradient boosting*. Se comparan el número de árboles, la profundidad, la tasa de aprendizaje, las proporciones de muestreo de filas y columnas y los parámetros de regularización. Se usa ROC AUC en validación cruzada como criterio de selección; `logloss` es la métrica configurada dentro del estimador.
+Se evalúa XGBoost, que combina árboles mediante *gradient boosting*. Se comparan el número de árboles, la profundidad, la tasa de aprendizaje, las proporciones de muestreo de filas y columnas y los parámetros de regularización. La búsqueda aleatoria evalúa diez combinaciones con semilla 2. Se usa ROC AUC en validación cruzada como criterio de selección; `logloss` es la métrica configurada dentro del estimador.
 
 ```{python}
 pipeline_xgb = make_pipeline(
@@ -420,6 +422,8 @@ grid_xgb = {
 gv_xgb = RandomizedSearchCV(
     estimator=pipeline_xgb,
     param_distributions=grid_xgb,
+    n_iter=10,
+    random_state=2,
     cv=10,
     refit=True,
     n_jobs=4,
@@ -440,7 +444,7 @@ y_proba_xgb = best_model_xgb.predict_proba(X_val)[:, 1]
 > print(classification_report(y_val, y_pred_xgb))
 > ```
 
-En la ejecución reportada, XGBoost obtuvo una especificidad aproximada de 0,97 y un *recall* cercano a 0,80 con el umbral predeterminado. El reporte de clasificación permite consultar los valores con mayor precisión.
+Con el umbral predeterminado, XGBoost obtiene una especificidad del 97,21 % y un *recall* del 79,31 %, por debajo del mínimo exigido. Por eso se ajusta el umbral sobre validación.
 
 ```{python}
 ConfusionMatrixDisplay.from_predictions(
@@ -515,7 +519,7 @@ umbral_xgb
 best_tresh_score_xgb
 ```
 
-Con un umbral reportado de aproximadamente 0,48, XGBoost alcanza el *recall* mínimo esperado y una especificidad cercana a 0,96. Frente a los resultados de entrenamiento, estas métricas disminuyen aproximadamente 11 y 3 puntos porcentuales, respectivamente. La tabla `best_tresh_score_xgb` permite consultar las métricas de la ejecución y evaluar esa brecha.
+Con un umbral de 0,4835, XGBoost alcanza un *recall* del 80,06 % y una especificidad del 97,05 %. En entrenamiento obtiene un *recall* del 88,16 % y una especificidad del 98,79 %: las caídas son de 8,09 y 1,73 puntos porcentuales, respectivamente. La tabla `best_tresh_score_xgb` conserva los valores completos de esta ejecución.
 
 ### Métricas con el umbral seleccionado
 
@@ -531,7 +535,7 @@ ConfusionMatrixDisplay.from_predictions(
     y_pred_xgb,
     cmap="Blues"
 )
-plt.title(f'XGBoost — Umbral {umbral_xgb}')
+plt.title(f'XGBoost — Umbral {umbral_xgb:.4f}')
 
 plt.show()
 ```
@@ -550,19 +554,19 @@ best_tresh_score_final = pd.concat(
 best_tresh_score_final
 ```
 
-Según los resultados reportados, XGBoost produce menos falsos positivos que la regresión logística en validación con un *recall* similar. La tabla `best_tresh_score_final` reúne las métricas de los tres modelos.
+XGBoost produce 165 falsos positivos en validación, frente a 335 del árbol y 476 de la regresión logística, con un *recall* cercano al 80 % en los tres casos. La tabla `best_tresh_score_final` reúne sus métricas y se exporta a `resultados/comparacion_modelos.csv`.
 
-Todos los modelos alcanzaron el *recall* mínimo esperado según el resumen reportado. Se eligió el árbol de decisión priorizando su menor diferencia entre entrenamiento y validación. Esa preferencia debe distinguirse del rendimiento en validación: una menor brecha, por sí sola, no demuestra una mejor generalización.
+Todos los modelos alcanzaron el *recall* mínimo esperado. Se eligió el árbol de decisión priorizando su menor diferencia entre entrenamiento y validación frente a XGBoost, junto con una especificidad superior a la de la regresión logística. Esa preferencia debe distinguirse del rendimiento en validación: una menor brecha, por sí sola, no demuestra una mejor generalización.
 
 | Métrica del árbol de decisión | Entrenamiento | Validación |
 |-------------------------------|--------------:|-----------:|
-| *Recall*                      |          0,83 |       0,80 |
-| Especificidad                 |          0,94 |       0,94 |
+| *Recall*                      |       83,19 % |    80,19 % |
+| Especificidad                 |       94,23 % |    94,02 % |
 
-- **Recall (80,2 %):** de cada 100 solicitudes históricamente aprobadas, el árbol clasifica aproximadamente 80 como aprobadas y 20 como rechazadas.
-- **Especificidad (94 %):** de cada 100 solicitudes históricamente rechazadas, el árbol clasifica aproximadamente 94 como rechazadas y 6 como aprobadas.
+- **Recall (80,19 %):** el árbol reconoce 1.283 de las 1.600 aprobaciones históricas de validación.
+- **Especificidad (94,02 %):** el árbol reconoce 5.264 de los 5.599 rechazos históricos de validación.
 
-Con sus umbrales seleccionados, tanto el árbol como XGBoost identificaron alrededor del 80 % de las aprobaciones históricas en validación según las métricas reportadas. XGBoost alcanzó una especificidad aproximada del 96 %, con caídas de entrenamiento a validación de unos 11 puntos porcentuales en *recall* y 3 en especificidad. En el árbol, la caída del *recall* fue de aproximadamente 3 puntos. Se eligió el árbol por esa menor diferencia, aunque en validación clasifica más rechazos históricos como aprobaciones.
+Con sus umbrales seleccionados, tanto el árbol como XGBoost identifican alrededor del 80 % de las aprobaciones históricas en validación. XGBoost alcanza una especificidad del 97,05 %, con caídas de entrenamiento a validación de 8,09 puntos porcentuales en *recall* y 1,73 en especificidad. En el árbol, la caída del *recall* es de 3,00 puntos. La regresión logística tiene una brecha menor, de 2,69 puntos, pero su especificidad es del 91,50 %. El árbol publicado representa esa preferencia de selección; XGBoost ofrece el mejor resultado en validación según la especificidad al *recall* exigido.
 
 ### Exportación de los resultados del experimento
 
@@ -618,7 +622,7 @@ print("Recall clase 1:", tp / (tp + fn))
 print("Especificidad:", tn / (tn + fp))
 ```
 
-Las métricas del conjunto de prueba pueden compararse con las de validación para evaluar la capacidad de generalización del modelo.
+En las 8.999 solicitudes de prueba, el árbol obtiene un ROC AUC de 0,96609, un *recall* del 81,60 % y una especificidad del 93,56 %. La matriz de confusión contiene 6.548 verdaderos negativos, 451 falsos positivos, 368 falsos negativos y 1.632 verdaderos positivos.
 
 ## Interpretación de las variables
 
@@ -671,9 +675,9 @@ plt.show()
 
 En validación, `Previous Loan` fue la variable con mayor importancia por permutación en el árbol de decisión: al mezclar sus valores, el ROC AUC disminuyó aproximadamente 0,36 puntos en promedio. Le siguieron `Loan interest Rate`, `Person Income` y `Loan percentage`, con disminuciones cercanas a 0,044, 0,031 y 0,028 puntos, respectivamente. El árbol depende especialmente de `Previous Loan` para distinguir las clases. Por sí sola, esta técnica no establece una relación causal ni indica la dirección del efecto.
 
-## Análisis del subgrupo `Previous Loan = No`
+## Análisis de sensibilidad sin `Previous Loan`
 
-Se filtran entrenamiento y validación a las solicitudes con `Previous Loan = No` y se vuelve a entrenar el árbol sin esa columna, que es constante dentro del subgrupo. Este experimento estudia una población distinta de la utilizada en la comparación principal; no aísla el efecto de retirar la variable del conjunto completo.
+Se vuelve a entrenar el árbol eliminando solamente la columna `Previous Loan`. Se conservan todas las filas de entrenamiento y validación, las mismas particiones y las demás variables, incluida `Interest Burden`. Se repite la búsqueda de hiperparámetros y la elección del umbral para comparar el rendimiento con y sin esta información sobre la misma población.
 
 ```{python}
 feature_engineering = FunctionTransformer(create_features)
@@ -722,7 +726,7 @@ y_pred_proba = model.predict_proba(X_val.drop('Previous Loan'))[:, 1]
 RocCurveDisplay.from_predictions(
     y_val,
     y_pred_proba,
-    name="Árbol — Subgrupo Previous Loan = No"
+    name="Árbol sin Previous Loan"
 )
 
 plt.plot([0, 1], [0, 1], linestyle="--", color="gray")
@@ -736,7 +740,7 @@ fpr, tpr, thresholds = roc_curve(
 )
 
 results_dt_sin_previous_loan = pd.DataFrame({
-    "Model": 'Árbol — Subgrupo Previous Loan = No',
+    "Model": 'Árbol sin Previous Loan',
     "threshold": thresholds,
     "recall": tpr,
     "specificity": 1 - fpr,
@@ -746,7 +750,7 @@ results_dt_sin_previous_loan.query("recall > 0.8").sort_values(
 ).head(15)
 ```
 
-El reporte de clasificación y la tabla de umbrales anteriores corresponden únicamente al subgrupo `Previous Loan = No`. Sus métricas no son directamente comparables con las del conjunto completo, porque se excluyeron solicitudes tanto de entrenamiento como de validación. Para medir solamente el efecto de quitar `Previous Loan`, hace falta conservar las mismas filas y particiones en ambos experimentos.
+El reporte de clasificación y la tabla de umbrales anteriores utilizan las mismas 7.199 solicitudes de validación que el experimento principal. Con `predict()`, el árbol sin `Previous Loan` obtiene un *recall* del 62,44 % y una especificidad del 97,52 %. Al elegir un umbral de 0,1964 con la regla `probabilidad >= umbral`, alcanza un *recall* del 80,19 % y una especificidad del 83,34 %, frente al 94,02 % del árbol con la variable al mismo *recall*. La caída de especificidad es de 10,68 puntos porcentuales. El resultado no demuestra por sí solo que la variable contenga una fuga de datos; para determinarlo hace falta verificar su origen y cuándo se registra.
 
 No se sabe si `Previous Loan` está disponible antes o después de conocer `Loan Status`. Dado el carácter ilustrativo del trabajo, se conserva en el modelo final.
 
@@ -808,4 +812,35 @@ muestras = regen.choice(especificidad_aciertos,size = (n_muestras,len(especifici
 ```{python}
 medias = muestras.mean(axis = 1)
 plt.hist(medias)
+```
+
+## Gráficos para el README
+
+Se exportan los gráficos a `assets/graficos/` utilizando las predicciones de esta ejecución. La distribución de clases utiliza el dataset original; las comparaciones, las curvas ROC, la importancia y la sensibilidad utilizan validación; la matriz de confusión final utiliza prueba.
+
+```{python}
+from graficos_readme import generar_graficos_readme
+
+graficos_generados = generar_graficos_readme(
+    datos_originales=pl.read_csv('data/bronce/loan_data_new.csv').to_pandas(),
+    y_val=y_val.to_numpy(),
+    probabilidades_validacion={
+        "Regresión logística": y_proba_lr,
+        "Árbol de decisión": y_proba_dt,
+        "XGBoost": y_proba_xgb,
+    },
+    umbrales={
+        "Regresión logística": umbral_lr,
+        "Árbol de decisión": umbral_dt,
+        "XGBoost": umbral_xgb,
+    },
+    y_test=y_test.to_numpy(),
+    probabilidades_test=y_proba_test_dt,
+    umbral_test=umbral_dt,
+    importancia=importancia,
+    probabilidades_sin_previous_loan=y_pred_proba,
+)
+
+for ruta in graficos_generados:
+    print(ruta)
 ```

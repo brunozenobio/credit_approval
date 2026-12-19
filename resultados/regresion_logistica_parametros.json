@@ -1,0 +1,6 @@
+{
+  "logisticregression__solver": "saga",
+  "logisticregression__penalty": "elasticnet",
+  "logisticregression__l1_ratio": 0.334,
+  "logisticregression__C": 27.825594022071257
+}
